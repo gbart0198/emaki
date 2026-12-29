@@ -102,3 +102,18 @@ sh release.sh                   # the same as a zip in release/, signed when SIG
 
 The keyboard recordings are from [kbsim](https://github.com/tplai/kbsim) by Thomas Lai (MIT, `sounds/LICENSE-kbsim.txt`), softened a little.
 The fonts are IBM Plex (SIL Open Font License, `fonts/OFL.txt`).
+
+Emaki itself is under the [MIT licence](LICENSE).
+
+## Code signing policy
+
+Emaki is applying for free code signing by [SignPath.io](https://about.signpath.io/), with a certificate by
+[SignPath Foundation](https://signpath.org/). Until that is granted, no build of it is signed.
+
+- Committer, reviewer and approver: [Garrett Bartley](https://github.com/gbart0198). Every signature is approved by hand.
+- Signed programs are built by [GitHub Actions](.github/workflows/build.yml) from the source here.
+
+**Privacy.** This program will not transfer any information to other networked systems unless specifically requested by the user
+or the person installing or operating it. Emaki has no account, no statistics and no update check. When you ask an agent
+(Ctrl J), it starts the agent program you chose and installed yourself, which reads the board and sends what it needs to its own
+AI provider under that provider's terms.

@@ -16,12 +16,17 @@ rm -rf "release/$N" "release/$N.zip"; mkdir -p "release/$N"
 cp -r dist/Emaki.exe dist/bin dist/fonts dist/sounds dist/agents "release/$N/"
 # Windows does not always bring this one; the command looks beside itself.
 cp "$CRT/vcruntime140.dll" "release/$N/"; cp "$CRT/vcruntime140.dll" "release/$N/bin/"
+cp LICENSE "release/$N/"; mkdir -p "release/$N/licences"
+for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$LOCALAPPDATA/Programs/Blood/$f" "release/$N/licences/blood-$f" || exit 1; done
 cat > "release/$N/README.txt" <<R
 Emaki $V, an alpha. Windows 10 or 11, a 64-bit processor from about 2013 on (AVX2).
 
 Start Emaki.exe; keep the folders beside it. Notes go to Documents\\Emaki.
 Press : or Ctrl K for commands, Ctrl Space for the board, Ctrl J to ask an agent.
 bin\\emaki.exe is the command for agents; agents\\emaki\\SKILL.md tells them how to use it.
+
+To remove it, delete this folder. Settings are in %APPDATA%\\emaki, the record of open boards in %TEMP%\\emaki-calls;
+your notes stay in Documents\\Emaki until you delete them.
 
 https://github.com/gbart0198/emaki
 R

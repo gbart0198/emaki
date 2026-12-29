@@ -1,0 +1,38 @@
+# Builds and tests Emaki on GitHub's machine, from this source and a pinned Blood. A signature needs a build like this.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      BLOOD_CC: C:/Program Files/LLVM/bin/clang.exe
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blood 0.0.26
+        run: |
+          curl -fsSLo blood.zip https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip
+          echo "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb *blood.zip" | sha256sum -c
+          7z x -y -oblood-unpacked blood.zip > /dev/null
+          B=$(find blood-unpacked -name blood.exe | head -1); mkdir -p "$LOCALAPPDATA/Programs/Blood"
+          cp -r "$(dirname "$(dirname "$B")")"/* "$LOCALAPPDATA/Programs/Blood/"
+          rm -rf blood.zip blood-unpacked
+          . ./env.sh; blood --version; "$BLOOD_CC" --version | head -1
+      - name: Test
+        run: . ./env.sh; blood check; blood test src/
+      - name: Build
+        run: sh release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emaki-unsigned
+          path: release/*.zip
+          retention-days: 7
