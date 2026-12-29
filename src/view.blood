@@ -474,7 +474,11 @@ priv fn draw_nudge(mut v: ui.View<Msg>, a: App, c: Inks) {
     let light = c.bg.r > 0.5
     let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.02 })
     at(mut v, "nudge", ui.Rect.new(x, y, w, NUDGE_H), ui.Style { bg: .Some(face), radius: NUDGE_H / 2.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.07)), opacity: 0.92 * ui.clamp01(on), group_opacity: true }) { mut v =>
-        let k = caps(mut v, "0", 5.0, 4.0, c, 0.9, true)
-        ink(mut v, "Center view", 5.0 + k + 10.0, 6.0, 12.5, ui.FACE_REGULAR, c.muted)
+        // Key and words are one piece, with as much room on its left as on its right.
+        let words = "Center view"
+        let k = caps(mut v, "0", 0.0, 0.0, c, 0.0, false) + 8.0
+        let from = (w - k - v.measure_text(words, ui.Font.sized(12.5, ui.FACE_REGULAR))) / 2.0
+        let _ = caps(mut v, "0", from, 4.0, c, 0.9, true)
+        ink(mut v, words, from + k, 6.0, 12.5, ui.FACE_REGULAR, c.muted)
     }
 }
