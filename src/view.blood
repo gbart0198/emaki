@@ -97,6 +97,7 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
         at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT, a.w, FOOT), ui.Style {}) { mut v => if !a.still { draw_foot(mut v, a, g, c, toast) } }
         if away > 0.004 && !a.still { draw_bar(mut v, a, c, away) }
         draw_agent(mut v, a, c)
+        draw_offer(mut v, a, c)
         if !a.still { draw_tip(mut v, a, c) }
         if open > 0.004 { draw_launch(mut v, a, c, open) }
         draw_film(mut v, a, c)
@@ -433,4 +434,31 @@ priv fn App.keys_of_tool(a: App, i: u64) -> str {
     let out = ""
     for b in a.keys.binds(.Some('b')) { if b.cmd == Cmd.UseTool(i) { out = if out.len() > 0 { "$out, ${b.keys}" } else { b.keys.clone() } } }
     out
+}
+
+/// A new version, in the corner. It waits there without asking for the keys.
+priv fn draw_offer(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let on = v.spring("offer", if a.offered() { 1.0 } else { 0.0 }, motion.SETTLE)
+    if on < 0.01 { return }
+    let Some(f) = a.renew.found else { return }
+    let light = c.bg.r > 0.5
+    let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
+    let (x, y, w) = a.offer_place()
+    let look = ui.Style { bg: .Some(face), radius: 14.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.09)), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: if light { 0.15 } else { 0.4 }, opacity: ui.clamp01(on), group_opacity: true }
+    at(mut v, "offer", ui.Rect.new(x, y + (1.0 - on) * 14.0, w, OFFER_H), look) { mut v =>
+        ink(mut v, "Emaki ${f.version} is out", 20.0, 14.0, 15.0, SERIF_BOLD, c.text)
+        let f12 = ui.Font.sized(12.5, ui.FACE_REGULAR)
+        let line: str = if a.renew.wrong.len() > 0 { a.renew.wrong.clone() } else { "You have $VERSION. Notes, settings and keys stay." }
+        ink(mut v, fitted(mut v, line, f12, w - 40.0), 20.0, 36.0, 12.5, ui.FACE_REGULAR, c.muted)
+        if a.renew.phase is .Found {
+            let yes: str = if !a.renew.installed { "Open the download page" } else if a.renew.wrong.len() > 0 { "Try again" } else { "Update and restart" }
+            let f13 = ui.Font.sized(13.0, ui.FACE_REGULAR)
+            let yw = v.measure_text(yes, f13)
+            block(mut v, 20.0, 62.0, 172.0, 30.0, c.accent.with_alpha(0.24), 15.0)
+            ink(mut v, yes, 20.0 + (172.0 - yw) / 2.0, 68.0, 13.0, ui.FACE_REGULAR, c.text)
+            ink(mut v, "Not now", 220.0, 68.0, 13.0, ui.FACE_REGULAR, c.muted)
+        } else {
+            ink(mut v, if a.renew.phase is .Starting { "Emaki closes and comes back by itself." } else { "Fetching it. You can go on writing." }, 20.0, 68.0, 13.0, ui.FACE_REGULAR, c.accent)
+        }
+    }
 }

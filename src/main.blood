@@ -273,9 +273,9 @@ priv fn plain(s: str) -> str {
     out.trim().clone()
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide { Native, ui.WindowHost } { run(std.os.args()) } }
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } { provide { Native, ui.WindowHost } { run(std.os.args()) } }
 
-pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let here = here_dir()
     // --shots FILE FOLDER: plays keys and takes pictures, without a window, for checking how it looks.
     // --film FILE FOLDER does the same in real time, and writes a film and the times of its keys.
@@ -316,7 +316,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
         a.h = std.f32.round(hi(bh * k, 340.0))
     }
     if filmed && args.len() > 3 { load(mut a, args[3], mut disk) }
-    if !trial && args.len() > 0 { let p = args[0].replace("\\", "/"); load(mut a, p, mut disk) }
+    if !trial && args.len() > 0 { let p = args[0].replace("\\", "/"); load(mut a, if p.len() > 1 && (p.byte(1) == ':' || p.byte(0) == '/') { p } else if p.len() > 0 { "${folder(3)}/$p" } else { "" }, mut disk) }
     let speaker = if trial { false } else { Native.sound_open() != 0 }
     let loaded: Vec<u64> = []
     defer Native.sound_close()
@@ -365,6 +365,19 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
         if !saved.contains("\"agent\":\"") || saved.contains("\"agent\":\"\"") { for i in 0..a.harness_there.len() { if a.harness_there[i] { a.harness = i; break } } }
         let _ = (try std.sys.Fs.make_dir_all("$calls/open")).ok()
         let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
+    }
+    // Updates. A copy the installer put there has its uninstaller beside it.
+    a.renew.installed = !trial && (std.sys.Fs.exists("$here/unins000.exe") ?? false)
+    let fetching: Option<std.sys.IoChild> = .None
+    let fetch_to = ""
+    let next_look: u64 = 0
+    let temp = folder(4)
+    if !trial {
+        let u = remembered(home)
+        if u.going.len() > 0 {
+            a.say(if u.going == VERSION { "Emaki is now $VERSION" } else { "The update to ${u.going} did not go in. You still have $VERSION" })
+            remember_update(home, Remembered { going: "", ..u })
+        }
     }
     let script = if trial && !filmed && !still { read_script(args[1]) } else { [] }
     let step: u64 = 0
@@ -551,6 +564,26 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     }
                 }
                 .StopAgent => { if a.agent.on { Native.agent_stop() } else { a.say("No agent is at work") } }
+                .Look => {
+                    if fetching is .None {
+                        clean_updates(temp, std.sys.Clock.wall().ns)
+                        let u = remembered(home)
+                        remember_update(home, Remembered { looked: std.sys.Clock.wall().ns / 1000000000, ..u })
+                        let dir = "$temp/emaki-update-${Native.pid()}-${std.sys.Clock.wall().ns}"
+                        fetch_to = "$dir/releases.json"
+                        if (try std.sys.Fs.make_dir_all(dir)).ok() is .Some(_) { hold(mut fetching, start_fetch(list_url(), fetch_to, 4194304, 40)) }
+                        if fetching is .None { a.looked(.Err("curl did not start"), "") }
+                    }
+                }
+                .Fetch => {
+                    if fetching is .None && a.renew.found is .Some(f) {
+                        let dir = "$temp/emaki-update-${Native.pid()}-${std.sys.Clock.wall().ns}"
+                        fetch_to = "$dir/${setup_name(f.version)}"
+                        if (try std.sys.Fs.make_dir_all(dir)).ok() is .Some(_) { hold(mut fetching, start_fetch(f.url, fetch_to, f.size, 900)) }
+                        if fetching is .None { a.update_failed("The download did not start") }
+                    }
+                }
+                .Ignore => { if a.renew.found is .Some(f) { let u = remembered(home); remember_update(home, Remembered { ignored: f.version.clone(), ..u }) } }
                 .Quit => if !a.unsaved() { r.request_quit() }
             }
             r.invalidate(ui.app.MAIN)
@@ -574,6 +607,52 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                 bring(mut a, s, at, dir, mut disk)
                 r.invalidate(ui.app.MAIN)
             }
+        }
+        if a.renew.installed && a.updates && (a.renew.phase is .Idle || (a.renew.phase is .Found && !a.renew.offer)) && std.sys.Clock.now() / 1000000000 > next_look {
+            // Not in the first moments, and then once a day, whichever window comes first.
+            if next_look == 0 { next_look = std.sys.Clock.now() / 1000000000 + 15 }
+            else {
+                a.renew.early = false
+                next_look = std.sys.Clock.now() / 1000000000 + 1800
+                let since = std.sys.Clock.wall().ns / 1000000000 - remembered(home).looked
+                if since > LOOK_EVERY || since < 0 { a.renew.phase = .Looking; a.out.push(.Look); r.wake_now() }
+            }
+        }
+        // Whether curl is done.
+        match move std.mem.replace(mut fetching, .None) {
+            .None => {}
+            .Some(child) => {
+                let end = try child.try_wait()
+                if end is .Ok(.None) { hold(mut fetching, .Some(move child)) }
+                else {
+                    let good = end is .Ok(.Some(.Code { code: 0 }))
+                    std.sys.IoChild.abort(move child)
+                    if a.renew.phase is .Looking {
+                        let u = remembered(home)
+                        a.looked(if good { newest(std.sys.Fs.read_text(fetch_to) ?? "", VERSION, REPO) } else { .Err("GitHub could not be reached") }, u.ignored)
+                        drop_fetched(fetch_to)
+                    } else if a.renew.found is .Some(f) {
+                        if !good { a.update_failed("The download broke off") }
+                        else { a.renew.phase = .Starting }
+                    }
+                    r.invalidate(ui.app.MAIN)
+                }
+            }
+        }
+        // Everything is saved before the setup may close us; an agent finishes first.
+        if a.renew.phase is .Starting && !a.agent.on && !a.busy && a.out.len() == 0 {
+            a.play_waiting(true)
+            save(mut a, dir, mut disk)
+            if a.unsaved() { a.update_failed("The note could not be saved, so nothing was changed") }
+            else if a.renew.found is .Some(f) {
+                let u = remembered(home)
+                remember_update(home, Remembered { going: f.version.clone(), ..u })
+                // Compared at the last moment, right before it runs.
+                if !is_setup(std.sys.Fs.read(fetch_to) ?? [], f) { remember_update(home, Remembered { going: "", ..remembered(home) }); a.update_failed("What came is not what GitHub described, so it was thrown away"); drop_fetched(fetch_to) }
+                else if start_setup(fetch_to, a.path) { r.request_quit() }
+                else { remember_update(home, Remembered { going: "", ..remembered(home) }); a.update_failed("The setup did not start") }
+            }
+            r.invalidate(ui.app.MAIN)
         }
         if live {
             // Which note is open, for the command to find.
@@ -681,6 +760,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             r.invalidate(ui.app.MAIN)
         }
     }
+    match move fetching { .Some(child) => std.sys.IoChild.abort(move child), .None => {} }
     if live { let _ = (try std.sys.Fs.remove("$calls/open/${Native.pid()}.json")).ok() }
     if still { return 0 }
     a.play_waiting(true)
@@ -693,6 +773,26 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
         let _ = (try std.sys.Fs.write_atomic(fresh_path(rescue), a.whole_text())).ok()
     }
     0
+}
+
+/// What was fetched goes, with its folder.
+priv fn drop_fetched(file: str) needs { std.sys.Fs } { if (try file.find("/emaki-update-")).ok() is .Some(i) { if (try file.find_from("/", i + 1)).ok() is .Some(end) { let _ = (try std.sys.Fs.remove_tree(file[0..end].clone())).ok() } } }
+/// Puts a running program in a place; one that was there ends.
+priv fn hold(mut slot: Option<std.sys.IoChild>, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move std.mem.replace(mut slot, move next) { .Some(old) => std.sys.IoChild.abort(move old), .None => {} }
+}
+/// Starts curl without a window.
+priv fn start_fetch(url: str, to: str, most: u64, seconds: u64) -> Option<std.sys.IoChild> needs { std.sys.Env, std.sys.Process } {
+    (try std.sys.spawn_io(fetch_command(url, to, most, seconds), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })).ok()
+}
+/// Starts the setup, which goes on when we are gone, and opens the note again at the end.
+priv fn start_setup(setup: str, note: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(setup.replace("/", "\\"))
+    for q in ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/UPDATE", "/LOG=${setup.replace("/", "\\")}.log", "/NOTE=${note.replace("/", "\\")}"] { std.sys.arg(mut c, q) }
+    match move try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) {
+        .Ok(child) => { match move std.sys.IoChild.detach(move child) { .Ok(_) => true, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child); false } } }
+        .Err(_) => false
+    }
 }
 
 priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
@@ -709,6 +809,8 @@ priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if a.desk.fresh.len() > 0 { sh.every("reveal-${a.desk.fresh.len()}", std.time.millis(150), .Reveal) }
     if a.agent.on { sh.every("agent", std.time.millis(500), .Pulse) }
     if a.path.len() > 0 { sh.every("watch", std.time.millis(1500), .Watch) }
+    if a.renew.phase is .Looking | .Fetching | .Starting { sh.every("update", std.time.millis(250), .Watch) }
+    else if a.renew.installed && a.updates { sh.every("look", std.time.millis(if a.renew.early { 20000 } else { 1800000 }), .Watch) }
     if a.toast_on { sh.every("toast-${a.beat}", std.time.millis(1900), .ToastOver) }
 }
 

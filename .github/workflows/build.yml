@@ -1,8 +1,11 @@
 # Builds and tests Emaki on GitHub's machine, from this source and a pinned Blood. A signature needs a build like this.
+# A tag such as v0.0.5 also makes a release of it, with the setup that the app updates itself with; what the release says is in
+# notes/v0.0.5.md. The tag has to be the version in package.blood.
 name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -29,10 +32,39 @@ jobs:
           . ./env.sh; blood --version; "$BLOOD_CC" --version | head -1
       - name: Test
         run: . ./env.sh; blood check; blood test src/
+      - name: Inno Setup
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - name: Build
         run: sh release.sh
       - uses: actions/upload-artifact@v5
         with:
           name: emaki-unsigned
-          path: release/*.zip
+          path: |
+            release/*.zip
+            release/*.exe
+            release/*.sha256
+          if-no-files-found: error
           retention-days: 7
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: emaki-unsigned
+          path: files
+      - name: Release
+        run: |
+          V=${TAG#v}
+          grep -q "version: \"$V\"" package.blood || { echo "the tag is not the version in package.blood"; exit 1; }
+          [ -f "files/emaki-setup-$V.exe" ] && [ -f "notes/$TAG.md" ] || { echo "the setup or notes/$TAG.md is missing"; exit 1; }
+          { cat "notes/$TAG.md" notes/every.md; echo; echo "Built by [GitHub Actions](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) from ${GITHUB_SHA::7}."; } > text.md
+          gh release create "$TAG" files/* --verify-tag --prerelease --title "Emaki $V (alpha, unsigned)" --notes-file text.md

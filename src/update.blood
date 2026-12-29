@@ -1,0 +1,156 @@
+/// New versions: asking GitHub for the newest release of this repository, and putting it in. Windows' own curl does the talking, so
+/// it is Windows that checks who is at the other end. What was fetched has to be the setup of a newer version, from its exact
+/// address, and as GitHub describes it to the last bit. Nothing is fetched or run until the person says so; the app only looks.
+namespace emaki
+
+pub const REPO: str = "gbart0198/emaki"
+/// More than any setup of ours; stops an endless download.
+const MOST: u64 = 67108864
+/// Once a day, in seconds.
+pub const LOOK_EVERY: i64 = 86400
+
+@derive(std.Json) struct Asset { name: str = "", browser_download_url: str = "", size: u64 = 0, digest: Option<str> = .None }
+@derive(std.Json) struct Listed { tag_name: str = "", draft: bool = false, assets: Vec<Asset> = [] }
+
+/// A setup that may be fetched.
+@derive(std.Eq) pub struct Release { pub version: str, pub url: str, pub sha: str, pub size: u64 }
+
+@derive(Copy, Eq) pub enum Phase { Idle, Looking, Found, Fetching, Starting }
+
+pub struct Renewal {
+    pub phase: Phase = .Idle
+    pub found: Option<Release> = .None
+    /// Whether the card shows.
+    pub offer: bool = false
+    /// The person asked, so the answer is said even if it is no news.
+    pub asked: bool = false
+    /// Set up by the installer. Any other copy only hears that there is something new.
+    pub installed: bool = false
+    pub wrong: str = ""
+    /// Before the first look of this start.
+    pub early: bool = true
+}
+
+/// "1.2.3" or "v1.2.3" as numbers; nothing for anything else.
+pub fn version_of(s: str) -> Option<(u64, u64, u64)> {
+    let t = if s.starts_with("v") { s[1..s.len()].clone() } else { s.clone() }
+    let p = t.split(".")
+    if p.len() != 3 { return .None }
+    let n: Vec<u64> = []
+    for one in p {
+        if one.len() == 0 || one.len() > 6 { return .None }
+        for c in one.chars() { if c < '0' || c > '9' { return .None } }
+        n.push(std.num.parse_u64(one) ?? 0)
+    }
+    .Some((n[0], n[1], n[2]))
+}
+pub fn newer(a: str, b: str) -> bool {
+    let (Some(x), Some(y)) = (version_of(a), version_of(b)) else { return false }
+    x.0 > y.0 || (x.0 == y.0 && (x.1 > y.1 || (x.1 == y.1 && x.2 > y.2)))
+}
+pub fn setup_name(version: str) -> str { "emaki-setup-$version.exe" }
+
+/// The newest version in GitHub's list that is newer than `mine`. Alphas count: so far there is nothing else.
+pub fn newest(json: str, mine: str, repo: str) -> Result<Option<Release>, str> {
+    let .Some(all) = (try std.json.decode<Vec<Listed>>(json)).ok() else { return .Err("GitHub's answer could not be read") }
+    let best: Option<Listed> = .None
+    let top = mine.clone()
+    for r in all { if !r.draft && newer(r.tag_name, top) { top = r.tag_name.clone(); best = .Some(r.clone()) } }
+    let .Some(r) = best else { return .Ok(.None) }
+    let version = if top.starts_with("v") { top[1..top.len()].clone() } else { top.clone() }
+    let name = setup_name(version)
+    for a in r.assets {
+        if a.name != name { continue }
+        let url = "https://github.com/$repo/releases/download/${r.tag_name}/$name"
+        if a.browser_download_url != url { return .Err("the setup of $version is not where it should be") }
+        if a.size == 0 || a.size > MOST { return .Err("the setup of $version has an odd size") }
+        let d = a.digest ?? ""
+        if d.len() != 71 || !d.starts_with("sha256:") { return .Err("GitHub gives no checksum for $version") }
+        for c in d[7..71].chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .Err("GitHub gives no checksum for $version") } }
+        return .Ok(.Some(Release { version, url, sha: d[7..71].clone(), size: a.size }))
+    }
+    .Err("$version has no setup yet")
+}
+
+/// Whether what was fetched is what GitHub described.
+pub fn is_setup(bytes: Vec<u8>, r: Release) -> bool {
+    if bytes.len() != r.size { return false }
+    let sum = std.crypto.sha256(bytes)
+    let hex = ""
+    let digits = "0123456789abcdef"
+    for i in 0..32u64 {
+        let (hi4, lo4) = ((sum[i] / 16).to_u64(), (sum[i] % 16).to_u64())
+        hex = "$hex${digits[hi4..hi4 + 1]}${digits[lo4..lo4 + 1]}"
+    }
+    hex == r.sha
+}
+
+/// The command that fetches `url` into a file: only https, also after being sent on, and without the person's own curl settings.
+pub fn fetch_command(url: str, to: str, most: u64, seconds: u64) -> std.sys.Command needs { std.sys.Env } {
+    let c = std.sys.command("${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\curl.exe")
+    for a in ["--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-redirs", "5", "--connect-timeout", "15", "--max-time", "$seconds", "--max-filesize", "$most", "--user-agent", "emaki/$VERSION", "--output", to.clone(), "--", url.clone()] { std.sys.arg(mut c, a) }
+    c
+}
+pub fn list_url() -> str { "https://api.github.com/repos/$REPO/releases?per_page=15" }
+pub fn page_url() -> str { "https://github.com/$REPO/releases" }
+
+/// What is remembered between starts: when somebody last looked, which version was waved away, and which one is going in.
+@derive(std.Json) pub struct Remembered { pub looked: i64 = 0, pub ignored: str = "", pub going: str = "" }
+pub fn remembered(home: str) -> Remembered needs { std.sys.Fs } { (try { std.json.decode<Remembered>(std.sys.Fs.read_text("$home/update.json")?)? }).ok() ?? Remembered {} }
+pub fn remember_update(home: str, r: Remembered) needs { std.sys.Fs } { let _ = (try std.sys.Fs.make_dir_all(home)).ok(); let _ = (try std.sys.Fs.write_atomic("$home/update.json", std.json.encode(r))).ok() }
+
+/// Folders of downloads go after a day; a younger one may be another window's.
+pub fn clean_updates(temp: str, now: i64) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(temp) ?? [] { if f.name.starts_with("emaki-update-") && ((try std.sys.Fs.stat("$temp/${f.name}")).ok() is .Some(t) && now - t.modified.ns > LOOK_EVERY * 1000000000) { let _ = (try std.sys.Fs.remove_tree("$temp/${f.name}")).ok() } }
+}
+
+/// What the list of commands says instead of "Look for updates".
+pub fn Renewal.title(r: Renewal) -> str {
+    match r.phase {
+        .Looking => "Looking for updates…"
+        .Fetching | .Starting => "The update is on its way…"
+        _ => if r.found is .Some(f) { if r.installed { "Update to ${f.version} and restart" } else { "Get Emaki ${f.version}…" } } else { "Look for updates" }
+    }
+}
+
+/// The card with a new version: its place, and its two buttons.
+pub const OFFER_H: f32 = 104.0
+pub fn App.offer_place(a: App) -> (f32, f32, f32) { let w = lo(372.0, a.w - 24.0); (a.w - w - 12.0, a.h - (if a.desk.shown { BAR_H + 34.0 } else { FOOT }) - OFFER_H, w) }
+pub fn App.offered(a: App) -> bool { a.renew.offer && a.renew.found is .Some(_) && !a.still && !a.film.on }
+/// 1 on the first button, 2 on the second, 3 elsewhere on the card, 0 beside it.
+pub fn App.offer_at(a: App, x: f32, y: f32) -> u64 {
+    if !a.offered() { return 0 }
+    let (ox, oy, ow) = a.offer_place()
+    if x < ox || x > ox + ow || y < oy || y > oy + OFFER_H { return 0 }
+    if y < oy + 54.0 || !(a.renew.phase is .Found) { 3 } else if x < ox + 200.0 { 1 } else if x < ox + 300.0 { 2 } else { 3 }
+}
+
+/// Says yes to the version that was found, or looks for one.
+pub fn App.take_update(mut a: App) {
+    match a.renew.phase {
+        .Looking => { a.renew.asked = true; a.say("Looking for updates") }
+        .Fetching | .Starting => a.say("The update is on its way")
+        _ => {
+            if a.renew.found is .None { a.renew.asked = true; a.renew.phase = .Looking; a.out.push(.Look); a.say("Looking for updates"); return }
+            if !a.renew.installed { a.renew.offer = false; a.out.push(.Open(page_url())); return }
+            if a.agent.on { a.say("${a.agent.who} is still at work; update when it is done"); return }
+            a.renew.offer = true
+            a.renew.phase = .Fetching
+            a.renew.wrong = ""
+            a.out.push(.Fetch)
+        }
+    }
+}
+/// What came of looking.
+pub fn App.looked(mut a: App, r: Result<Option<Release>, str>, ignored: str) {
+    let asked = a.renew.asked
+    a.renew.asked = false
+    a.renew.phase = .Idle
+    match r {
+        .Ok(.Some(f)) => { a.renew.phase = .Found; a.renew.offer = asked || f.version != ignored; a.renew.found = .Some(f.clone()) }
+        .Ok(.None) => { a.renew.found = .None; a.renew.offer = false; if asked { a.say("You have the newest Emaki, $VERSION") } }
+        // Nobody asked, nobody is bothered.
+        .Err(e) => { if a.renew.found is .Some(_) { a.renew.phase = .Found }; if asked { a.say("No luck with updates: $e") } }
+    }
+}
+pub fn App.update_failed(mut a: App, why: str) { a.renew.phase = .Found; a.renew.wrong = why.clone(); a.renew.offer = true }

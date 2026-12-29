@@ -27,7 +27,7 @@ pub enum Msg {
 }
 
 /// What the main loop does for it.
-pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, FullScreen, Quit }
+pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, FullScreen, Quit }
 
 @derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model, Binds }
 
@@ -65,6 +65,9 @@ pub struct App {
     /// For taking a picture of the board: no bar, no pointer, and a number on every block.
     pub still: bool = false
     pub later: Vec<Msg> = []
+    pub renew: Renewal = Renewal {}
+    /// Whether it looks for new versions without being asked.
+    pub updates: bool = true
     /// The person's own keys, and the file they are in.
     pub keys: Keys = Keys {}
     pub keys_path: str = ""
@@ -227,7 +230,7 @@ pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
 
 /// Whether a command is what is on now.
 pub fn App.is_on(a: App, c: Cmd) -> bool {
-    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
 }
 
 /// Another note takes the place of this one.
@@ -275,6 +278,7 @@ pub fn App.list(mut a: App, list: List) {
     if list is .Sounds { a.launch.sel = a.sound }
 }
 pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), _ => [] }
+    for e in mut a.launch.found { if e.cmd is .Update { let t = a.renew.title(); if t != e.title { e.title = t; e.hits = [] } } }
     let q = a.launch.query.trim().clone()
     let who = harnesses()[a.harness].0.clone()
     let n = a.desk.picked.len()
@@ -324,6 +328,8 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Bigger => a.resize(lo(a.zoom + 0.1, 2.0))
         .Smaller => a.resize(hi(a.zoom - 0.1, 0.7))
         .Nothing => {}
+        .Update => a.take_update()
+        .Updates => { a.updates = !a.updates; a.say(if a.updates { "Emaki looks for updates once a day" } else { "Emaki looks for updates only when asked" }) }
         .Keybinds => { a.list(.Binds); return }
         .UseTool(i) => { if !a.desk.shown { a.flip() }; a.take_tool(match i { 1 => .Write, 2 => .Marker, 3 => .Highlighter, 4 => .Eraser, 5 => .Connect, _ => .Pick }) }
         .Keys => { a.stop_writing(); if a.path != a.keys_path { a.busy = true; a.out.push(.Save); a.out.push(.Keys); let p = a.keys_path.clone(); a.out.push(.Load(p)) } }
@@ -338,7 +344,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Line(n) => { a.ed.cur = Pos { line: less(n, 1) }; a.ed.settle(); a.follow(.Some(0.4)) }
         .Note(i) => { if i < a.notes.len() { let p = a.notes[i].path.clone(); if p != a.path { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(p)) } } }
     }
-    match c { .Preview | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
+    match c { .Preview | .Updates | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
 }
 priv fn App.resize(mut a: App, z: f32) { a.zoom = std.f32.round(z * 10.0) / 10.0; a.refit(); a.follow(.Some(0.4)) }
 
@@ -649,6 +655,11 @@ pub fn App.update(mut a: App, move m: Msg) {
                 let (lx, ly, lw) = a.launch_place()
                 if a.entry_at(x, y) is .Some(i) { let c = a.launch.found[i].cmd; if !(c is .Nothing) { a.open = false; a.run(c) } }
                 else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() { a.open = false }
+                return
+            }
+            let offer = a.offer_at(x, y)
+            if offer > 0 {
+                if button == 0 && offer == 1 { a.take_update() } else if button == 0 && offer == 2 { a.renew.offer = false; a.out.push(.Ignore) }
                 return
             }
             if button == 0 && a.hovered(x, y) == 1 { a.hover = 0; a.list(.Binds); return }

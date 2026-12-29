@@ -13,7 +13,11 @@ starting agents, outlines of letters), [`native/emaki_win.c`](native/emaki_win.c
 [Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha, for Windows only.
 
 **[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it.
-Unpack the zip and start `Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
+**emaki-setup** installs it for you alone, without admin rights; the zip runs from wherever you unpack it. Give it a file to open one: `Emaki.exe some.md`.
+
+The installed Emaki looks for a new version once a day and offers it in the corner; **Update and restart** does the rest and opens your note again.
+`:update` looks at once, `:updates` turns the daily look off.
+
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
 
 | Keys | |
@@ -107,7 +111,8 @@ the keys of that mode, or on a button of the board's bar for its key. The tools 
 . ./env.sh                      # Blood and Clang on the path
 blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
-sh release.sh                   # the same as a zip in release/, signed when SIGN_CERT names a certificate
+sh release.sh                   # setup and zip in release/ (needs Inno Setup 6), signed when SIGN_CERT names a certificate
+git push origin v0.0.5          # a tag makes a release on GitHub; it says what is in notes/v0.0.5.md
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
@@ -115,6 +120,7 @@ sh release.sh                   # the same as a zip in release/, signed when SIG
 |---|---|
 | `src/vim.blood`, `src/text.blood` | the editor: keys in, text out; wrapping and looks of Markdown while writing |
 | `src/page.blood` | the rendered page (parsed by Blood's `md`) |
+| `src/update.blood`, `installer/` | looking for a new version and putting it in; the setup |
 | `src/keys.blood` | your own keys: reading `keys.vim`, finding a map |
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
 | `src/view.blood` | drawing and springs |
@@ -139,6 +145,7 @@ Emaki is applying for free code signing by [SignPath.io](https://about.signpath.
 - Signed programs are built by [GitHub Actions](.github/workflows/build.yml) from the source here.
 
 **Privacy.** This program will not transfer any information to other networked systems unless specifically requested by the user
-or the person installing or operating it. Emaki has no account, no statistics and no update check. When you ask an agent
-(Ctrl J), it starts the agent program you chose and installed yourself, which reads the board and sends what it needs to its own
+or the person installing or operating it. Emaki has no account and no statistics. The installed
+app asks GitHub once a day whether there is a newer version; that request holds no more than any visit to a web page, your notes
+are never part of it, and `:updates` turns it off. A new version is only fetched when you say so. When you ask an agent (Ctrl J), Emaki starts the agent program you chose and installed yourself, which reads the board and sends what it needs to its own
 AI provider under that provider's terms.

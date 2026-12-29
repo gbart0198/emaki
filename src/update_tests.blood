@@ -1,0 +1,74 @@
+namespace emaki
+
+const SUM: str = "1e20c4236abef89e354b0a17376b87f82698786175cc3b941a3e828cb9a8ff5d"
+fn listed(tag: str, name: str, url: str, digest: str, size: u64) -> str { "{\"id\":7,\"tag_name\":\"$tag\",\"name\":null,\"draft\":false,\"prerelease\":true,\"author\":{\"login\":\"x\"},\"assets\":[{\"name\":\"other.zip\",\"browser_download_url\":\"x\",\"size\":3,\"digest\":null},{\"name\":\"$name\",\"browser_download_url\":\"$url\",\"size\":$size,\"digest\":\"$digest\",\"label\":\"\"}]}" }
+fn good(v: str) -> str { listed("v$v", setup_name(v), "https://github.com/$REPO/releases/download/v$v/${setup_name(v)}", "sha256:$SUM", 5000000) }
+fn refused(json: str) -> bool { newest("[$json]", "0.0.4", REPO) is .Err(_) }
+
+test "versions" {
+    assert newer("0.0.10", "0.0.9")
+    assert newer("v0.1.0", "0.0.99")
+    assert !newer("0.0.4", "0.0.4")
+    assert !newer("1.0", "0.0.4")
+    assert !newer("v1.0.0-rc1", "0.0.4")
+    assert version_of(VERSION) is .Some(_)
+}
+
+test "only a newer version, and the newest of them" {
+    assert newest("[${good("0.0.4")},${good("0.0.3")}]", "0.0.4", REPO) == Result<Option<Release>, str>.Ok(.None)
+    let .Ok(.Some(r)) = newest("[${good("0.0.5")},${good("0.0.11")},${good("0.0.9")}]", "0.0.4", REPO) else { assert false; return }
+    assert r.version == "0.0.11"
+    assert r.url == "https://github.com/gbart0198/emaki/releases/download/v0.0.11/emaki-setup-0.0.11.exe"
+    assert newest("[]", "0.0.4", REPO) == Result<Option<Release>, str>.Ok(.None)
+    assert newest("{\"message\":\"rate limit\"}", "0.0.4", REPO) is .Err(_)
+}
+
+test "odd setups are refused" {
+    let n = setup_name("0.0.5")
+    let url = "https://github.com/$REPO/releases/download/v0.0.5/$n"
+    let sum = "sha256:$SUM"
+    assert !refused(listed("v0.0.5", n, url, sum, 5000000))
+    assert refused(listed("v0.0.5", n, "http://github.com/$REPO/releases/download/v0.0.5/$n", sum, 5000000))
+    assert refused(listed("v0.0.5", n, "https://github.com/someone/emaki/releases/download/v0.0.5/$n", sum, 5000000))
+    assert refused(listed("v0.0.5", "setup.exe", url, sum, 5000000))
+    assert refused(listed("v0.0.5", n, url, "md5:abc", 5000000))
+    assert refused(listed("v0.0.5", n, url, "sha256:${"Z".repeat(64)}", 5000000))
+    assert refused(listed("v0.0.5", n, url, sum, 0))
+    assert refused(listed("v0.0.5", n, url, sum, 900000000))
+}
+
+test "what was fetched is compared" {
+    let r = Release { version: "0.0.5", url: "", sha: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", size: 3 }
+    assert is_setup(['a', 'b', 'c'], r)
+    assert !is_setup(['a', 'b', 'd'], r)
+    assert !is_setup(['a', 'b'], r)
+}
+
+test "an update is offered, waved away and taken" {
+    let a = App.new()
+    let r = Release { version: "9.0.0", url: "u", sha: SUM, size: 3 }
+    a.renew.installed = true
+    a.looked(.Ok(.Some(r.clone())), "9.0.0")
+    assert !a.offered()
+    a.looked(.Ok(.Some(r.clone())), "")
+    assert a.offered()
+    let (x, y, _) = a.offer_place()
+    a.update(.Down { x: x + 240.0, y: y + 75.0, clicks: 1 })
+    assert !a.offered()
+    // Nothing is fetched without a yes, and the command is one.
+    for o in a.out { assert !(o is .Fetch) }
+    play_keys(mut a, "<esc>:")
+    play_keys(mut a, "update")
+    assert a.launch.found[0].title == "Update to 9.0.0 and restart"
+    play_keys(mut a, "<cr>")
+    assert a.renew.phase is .Fetching
+    let asked = false
+    for o in a.out { if o is .Fetch { asked = true } }
+    assert asked
+    a.update_failed("broke")
+    assert a.offered()
+    // Failing by itself says nothing.
+    let b = App.new()
+    b.looked(.Err("offline"), "")
+    assert !b.toast_on
+}
