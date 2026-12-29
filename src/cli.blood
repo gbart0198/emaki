@@ -51,6 +51,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     if a.bad.len() > 0 { return sorry(a.bad) }
     let calls = emaki.calls_dir()
     let dir = emaki.notes_dir()
+    emaki.draw_fonts(emaki.here_dir())
     let open = emaki.open_boards(calls)
 
     if cmd == "notes" && (std.sys.Env.var("EMAKI_BOUND") ?? "").len() > 0 { return sorry("you were asked about one board and can only work on that one; `emaki show` shows it") }
@@ -91,18 +92,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     let op = a.op.clone()
     if cmd == "show" || cmd == "look" {}
     else if cmd == "batch" {
-        let s = if w.len() > 0 && w[0] != "-" { w[0].clone() } else { read_in() }
+        let s = if w.len() == 0 || w[0] == "-" { read_in() } else if w[0].ends_with(".json") { std.sys.Fs.read_text(full(w[0])) ?? "" } else { w[0].clone() }
         let .Some(ops) = (try std.json.decode<Vec<emaki.Op>>(s)).ok() else { return sorry("batch reads a JSON list of steps; `emaki guide` shows one") }
         if ops.len() == 0 { return sorry("there are no steps") }
         call.ops = ops
     } else {
         op.act = cmd.clone()
         let n = w.len()
-        let need: u64 = if cmd == "add" || cmd == "picture" || cmd == "remove" || cmd == "point" || cmd == "scale" || cmd == "move" { 1 } else if cmd == "write" || cmd == "connect" || cmd == "disconnect" || cmd == "name" || cmd == "resize" { 2 } else if cmd == "edit" { 3 } else if cmd == "tidy" { 0 } else { 99 }
+        let need: u64 = if cmd == "add" || cmd == "picture" || cmd == "draw" || cmd == "remove" || cmd == "point" || cmd == "scale" || cmd == "move" { 1 } else if cmd == "write" || cmd == "connect" || cmd == "disconnect" || cmd == "name" || cmd == "resize" { 2 } else if cmd == "edit" { 3 } else if cmd == "tidy" { 0 } else { 99 }
         if need == 99 { return sorry("there is no \"$cmd\". `emaki guide` says what there is") }
         if n < need && !(cmd == "disconnect" && n == 1) { return sorry("$cmd needs more words. `emaki guide` shows how") }
         if cmd == "add" { op.text = if w[0] == "-" { read_in() } else { std.text.join(w, " ") } }
         else if cmd == "picture" { op.file = full(w[0]) }
+        else if cmd == "draw" { if w[0] == "-" { op.text = read_in() } else { op.file = full(w[0]) } }
         else if cmd == "scale" { op.text = std.text.join(w, " ") }
         else if cmd != "tidy" { op.id = w[0].clone() }
         if cmd == "write" { op.text = if w[1] == "-" { read_in() } else { std.text.join(w.slice(1, n), " ") } }

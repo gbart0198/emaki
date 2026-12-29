@@ -1,3 +1,4 @@
+title Emaki/a quiet place to write, draw and think
 wait 2300
 title
 wait 900

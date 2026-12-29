@@ -20,6 +20,13 @@ Change it (ids are like b4 for blocks and a9 for arrows; a block's name works to
   emaki add "text"           a new block of Markdown. Say where: --right b4, --left b4, --below b4, --above b4, or --at x,y
                              Also --width N and --name "..."
   emaki picture FILE         a picture, with the same options
+  emaki draw FILE.svg        your own drawing: maps, plans, diagrams, as an SVG file or from standard input with "-".
+                             Same options; --width 900 for a map. Give it a viewBox and a background, and colours that
+                             go with a dark board. Shapes, paths, text, transforms, gradients and opacity work; style
+                             sheets, patterns, filters, dashes and markers do not. Letters are wide:
+                             count 0.55 of the font size for each, 0.6 for bold, and leave room so that words neither
+                             touch each other nor leave the drawing. Look at it afterwards with emaki look, and if
+                             something is wrong, remove it and draw it again
   emaki edit b4 "old" "new"  replaces words in a block
   emaki write b4 "text"      replaces all of a block's words
   emaki connect b4 b7 "to"   an arrow, with a label or without
@@ -33,6 +40,8 @@ Change it (ids are like b4 for blocks and a9 for arrows; a block's name works to
   emaki batch                reads steps as JSON from standard input and does all of them or none, as one step to undo:
                              [{"act":"add","text":"# Cellar","near":"b4","place":"below","called":"cellar"},
                               {"act":"connect","id":"b4","to":"cellar","text":"trapdoor"}]
+Batch can also read a file: emaki batch steps.json. PowerShell turns signs outside plain ASCII into "?" when it pipes them, so in
+JSON write them as \u2014 and the like, or leave them out.
 Text can come from standard input with "-". Add --note "title or path" to work on another note than the open one.
 
 Good manners:

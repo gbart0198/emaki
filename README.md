@@ -4,7 +4,7 @@ An *emaki* is a Japanese picture scroll that tells a story in pictures and words
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
 
-[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), or [an agent at work on a board](film/agents.mp4). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
+[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
 
 Then start `dist/Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
@@ -56,6 +56,7 @@ emaki show                                   # the board in words: blocks, place
 emaki look                                   # a picture of it, with a number on every block
 emaki add "# Cellar" --below "Boss room"     # appears on the open board
 emaki connect "Boss room" Cellar trapdoor
+emaki draw map.svg --right "Boss room"       # a drawing of its own, such as a map
 emaki batch < steps.json                     # several steps, all or none
 ```
 

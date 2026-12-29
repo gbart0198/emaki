@@ -73,8 +73,21 @@ pub fn take_calls(calls: str, pid: u32) -> Vec<(str, Option<Call>)> needs { std.
 /// Pictures named in a call are copied beside the note. Says what went wrong, or nothing.
 pub fn bring_pictures(mut call: Call, to: str) -> str needs { Native, std.sys.Fs } {
     for o in mut call.ops {
-        if o.act != "picture" { continue }
+        if o.act != "picture" && o.act != "draw" { continue }
         let path = o.file.replace("\\", "/")
+        if o.act == "draw" || path.ends_with(".svg") {
+            // A drawing keeps its source beside it, to be changed and drawn again.
+            let source = if o.text.len() > 0 { o.text.clone() } else { std.sys.Fs.read_text(path) ?? "" }
+            if source.len() == 0 { return "there is no drawing in ${if o.file.len() > 0 { o.file.clone() } else { "that" }}" }
+            let _ = (try std.sys.Fs.make_dir_all(to)).ok()
+            let n: u64 = 1
+            while std.sys.Fs.exists("$to/drawing-$n.png") ?? false { n += 1 }
+            match paint(source, "$to/drawing-$n.png") {
+                .Err(e) => return e
+                .Ok(size) => { let _ = (try std.sys.write_text("$to/drawing-$n.svg", source)).ok(); o.file = "drawing-$n.png"; o.high = (size.1 * 1000 / size.0).to_i64(); o.text = ""; o.act = "draw" }
+            }
+            continue
+        }
         let (w, h) = (0u32, 0u32)
         if Native.image_open(path, 64, mut w, mut h) == 0 { return "${o.file} is not a picture Emaki can open" }
         let _ = (try std.sys.Fs.make_dir_all(to)).ok()

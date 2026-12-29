@@ -10,6 +10,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -457,3 +458,36 @@ uint64_t emaki_agent_read(uint8_t *out, size_t cap, uint32_t *state) {
     return 0;
 }
 void emaki_agent_stop(void) { if (agent_job) TerminateJobObject(agent_job, 1); }
+
+// The outlines of a line of text as an SVG path, its beginning on the baseline at 0,0. `face` 0 is plain, 1 serif, 2 mono.
+uint64_t emaki_text_path(const uint8_t *s, size_t n, uint32_t face, uint32_t bold, uint32_t italic, float size, uint8_t *out, size_t cap, float *width) {
+    static const wchar_t *names[] = { L"Segoe UI", L"IBM Plex Serif", L"IBM Plex Mono" };
+    wchar_t w[1024]; size_t at = 0;
+    int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, w, 1023);
+    *width = 0;
+    if (k <= 0) return 0;
+    // Drawn large and scaled down, so that whole units are fine enough.
+    const float em = 2048.0f, z = size / em;
+    HDC d = CreateCompatibleDC(NULL);
+    HFONT f = CreateFontW(-2048, 0, 0, 0, bold ? 600 : 400, italic != 0, 0, 0, DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, 0, ANTIALIASED_QUALITY, 0, names[face > 2 ? 0 : face]);
+    HGDIOBJ old = SelectObject(d, f); SIZE box = { 0 };
+    SetBkMode(d, TRANSPARENT); SetTextAlign(d, TA_BASELINE | TA_LEFT);
+    GetTextExtentPoint32W(d, w, k, &box);
+    *width = (float)box.cx * z;
+    BeginPath(d); TextOutW(d, 0, 0, w, k); EndPath(d);
+    int count = GetPath(d, NULL, NULL, 0);
+    POINT *p = count > 0 ? malloc((size_t)count * sizeof *p) : NULL; BYTE *t = count > 0 ? malloc((size_t)count) : NULL;
+    if (p && t && GetPath(d, p, t, count) == count) {
+        for (int i = 0; i < count && at + 160 < cap;) {
+            BYTE kind = t[i] & ~PT_CLOSEFIGURE; int many = kind == PT_BEZIERTO ? 3 : 1;
+            at += (size_t)snprintf((char *)out + at, cap - at, "%c", kind == PT_MOVETO ? 'M' : kind == PT_LINETO ? 'L' : 'C');
+            for (int j = 0; j < many && i + j < count; j++) at += (size_t)snprintf((char *)out + at, cap - at, "%.2f %.2f ", (double)((float)p[i + j].x * z), (double)((float)p[i + j].y * z));
+            if (t[i + many - 1] & PT_CLOSEFIGURE) out[at++] = 'Z';
+            i += many;
+        }
+    }
+    free(p); free(t);
+    SelectObject(d, old); DeleteObject(f); DeleteDC(d);
+    return at;
+}
+void emaki_font_file(const uint8_t *path, size_t n) { wchar_t p[2048]; if (wide(path, n, p, 2048)) AddFontResourceExW(p, FR_PRIVATE, NULL); }

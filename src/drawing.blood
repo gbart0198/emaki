@@ -1,0 +1,159 @@
+/// Pictures that are written: SVG, as agents draw maps and plans. Blood's svg package paints the shapes; the words in it are
+/// turned into shapes here first.
+namespace emaki
+
+/// What a word in a drawing takes from the groups around it.
+@derive(Copy) priv struct Hand { size: f32 = 16.0, anchor: u8 = 0, bold: bool = false, italic: bool = false, face: u32 = 0, middle: bool = false }
+
+/// The value of an attribute in a tag, or of the same property in its style.
+fn attr(tag: str, name: str) -> Option<str> {
+    let from: u64 = 0
+    while (try tag.find_from(name, from)).ok() is .Some(i) {
+        from = i + 1
+        let before = if i > 0 { tag.byte(i - 1) } else { ' ' }
+        let j = i + name.len()
+        while j < tag.len() && tag.byte(j) == ' ' { j += 1 }
+        if j >= tag.len() { continue }
+        let c = tag.byte(j)
+        if c == '=' && (before == ' ' || before == '\n' || before == '\t' || before == '\r') {
+            j += 1
+            while j < tag.len() && tag.byte(j) == ' ' { j += 1 }
+            if j >= tag.len() { continue }
+            let q = tag.byte(j)
+            if q != '"' && q != '\'' { continue }
+            let end = j + 1
+            while end < tag.len() && tag.byte(end) != q { end += 1 }
+            return .Some(tag[j + 1..end].clone())
+        }
+        if c == ':' && (before == '"' || before == '\'' || before == ';' || before == ' ') {
+            let end = j + 1
+            while end < tag.len() && tag.byte(end) != ';' && tag.byte(end) != '"' && tag.byte(end) != '\'' { end += 1 }
+            return .Some(tag[j + 1..end].trim().clone())
+        }
+    }
+    .None
+}
+/// A number with or without a unit; "1.2em" counts in `em`.
+priv fn length(s: str, em: f32) -> f32 {
+    let t = s.trim()
+    let n: u64 = 0
+    while n < t.len() && ((t.byte(n) >= '0' && t.byte(n) <= '9') || t.byte(n) == '.' || t.byte(n) == '-' || t.byte(n) == '+') { n += 1 }
+    let v = (std.num.parse_f64(t[0..n]) ?? 0.0).to_f32()
+    if t[n..t.len()].starts_with("em") { v * em } else { v }
+}
+priv fn Hand.with(was: Hand, tag: str) -> Hand {
+    let h = was
+    if attr(tag, "font-size") is .Some(s) { h.size = hi(length(s, h.size), 0.1) }
+    if attr(tag, "text-anchor") is .Some(s) { h.anchor = if s == "middle" { 1 } else if s == "end" { 2 } else { 0 } }
+    if attr(tag, "font-weight") is .Some(s) { h.bold = s == "bold" || s == "bolder" || (std.num.parse_u64(s) ?? 400) >= 600 }
+    if attr(tag, "font-style") is .Some(s) { h.italic = s == "italic" || s == "oblique" }
+    if attr(tag, "font-family") is .Some(s) { h.face = if s.contains("ono") || s.contains("ourier") { 2 } else if (s.contains("erif") && !s.contains("ans-") && !s.contains("ans ")) || s.contains("eorgia") || s.contains("imes") { 1 } else { 0 } }
+    if attr(tag, "dominant-baseline") is .Some(s) { h.middle = s == "middle" || s == "central" }
+    h
+}
+
+priv fn said(s: str) -> str {
+    let t: str = s.replace("\n", " ").replace("\r", "").replace("\t", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'").replace("&nbsp;", " ").replace("&#160;", " ").replace("&amp;", "&")
+    while t.contains("  ") { t = t.replace("  ", " ") }
+    t
+}
+
+/// The tag that starts at `i`, to its closing bracket.
+priv fn tag_end(s: str, i: u64) -> u64 {
+    let quote: u8 = 0
+    let j = i
+    while j < s.len() {
+        let c = s.byte(j)
+        if quote != 0 { if c == quote { quote = 0 } } else if c == '"' || c == '\'' { quote = c } else if c == '>' { return j + 1 }
+        j += 1
+    }
+    s.len()
+}
+priv fn tag_name(tag: str) -> str {
+    let i: u64 = 1
+    while i < tag.len() && tag.byte(i) != ' ' && tag.byte(i) != '>' && tag.byte(i) != '/' && tag.byte(i) != '\n' && tag.byte(i) != '\t' && tag.byte(i) != '\r' { i += 1 }
+    tag[1..i].clone()
+}
+
+/// Every <text> becomes a group of outlines, painted and moved as the text would have been.
+pub fn outlined(svg: str) -> str needs { Native } {
+    let out = ""
+    let hands: Vec<Hand> = [Hand {}]
+    let i: u64 = 0
+    while i < svg.len() {
+        let .Some(b) = (try svg.find_from("<", i)).ok() else { out.push(svg[i..svg.len()]); break }
+        out.push(svg[i..b])
+        let e = tag_end(svg, b)
+        if svg[b..svg.len()].starts_with("<!--") { i = min((svg.find_from("-->", b) ?? svg.len()) + 3, svg.len()); continue }
+        let tag = svg[b..e].clone()
+        let name = tag_name(tag)
+        let now = hands[hands.len() - 1]
+        if tag.starts_with("</") {
+            if (tag.starts_with("</g") || tag.starts_with("</svg") || tag.starts_with("</a") || tag.starts_with("</symbol")) && hands.len() > 1 { let _ = (try hands.pop()).ok() }
+            out.push(tag)
+            i = e
+            continue
+        }
+        if name != "text" || tag.ends_with("/>") {
+            if (name == "g" || name == "svg" || name == "a" || name == "symbol") && !tag.ends_with("/>") { hands.push(now.with(tag)) }
+            if name != "text" { out.push(tag) }
+            i = e
+            continue
+        }
+        let end = svg.find_from("</text", e) ?? svg.len()
+        out.push("<g")
+        for a in ["fill", "fill-opacity", "stroke", "stroke-width", "opacity", "transform"] { if attr(tag, a) is .Some(v) { out.push(" $a=\"$v\"") } }
+        out.push(">")
+        let hand = now.with(tag)
+        let (x, y) = (length(attr(tag, "x") ?? "0", hand.size) + length(attr(tag, "dx") ?? "0", hand.size), length(attr(tag, "y") ?? "0", hand.size) + length(attr(tag, "dy") ?? "0", hand.size))
+        // Its own words, and those of the spans in it, each with its place.
+        let at = e
+        let span = hand
+        let paint = ""
+        while at < end {
+            let next = min(svg.find_from("<", at) ?? end, end)
+            let words = said(svg[at..next].clone()).clone()
+            if words.trim().len() > 0 {
+                let path: Vec<u8> = Vec.zeroed_u8(400000)
+                let wide: f32 = 0.0
+                let clean = if at == e || at == next { words.trim().clone() } else { words.clone() }
+                let n = Native.text_path(clean, span.face, if span.bold { 1 } else { 0 }, if span.italic { 1 } else { 0 }, span.size, mut path, mut wide)
+                let left = x - (if span.anchor == 1 { wide / 2.0 } else if span.anchor == 2 { wide } else { 0.0 })
+                let down = y + (if span.middle { span.size * 0.35 } else { 0.0 })
+                out.push("<path transform=\"translate(${left} ${down})\"$paint d=\"${std_text(path[0..n])}\"/>")
+                if span.anchor == 0 { x += wide }
+            }
+            if next >= end { break }
+            let te = tag_end(svg, next)
+            let inner = svg[next..te].clone()
+            if inner.starts_with("<tspan") {
+                span = hand.with(inner)
+                if attr(inner, "x") is .Some(v) { x = length(v, span.size) }
+                if attr(inner, "y") is .Some(v) { y = length(v, span.size) }
+                if attr(inner, "dy") is .Some(v) { y += length(v, span.size) }
+                if attr(inner, "dx") is .Some(v) { x += length(v, span.size) }
+                paint = if attr(inner, "fill") is .Some(v) { " fill=\"$v\"" } else { "" }
+            } else { span = hand; paint = "" }
+            at = te
+        }
+        out.push("</g>")
+        i = if end < svg.len() { tag_end(svg, end) } else { end }
+    }
+    out
+}
+
+/// A drawing as a PNG, its longer side about 2000 pixels. Answers its size, or what is wrong with it.
+pub fn paint(drawing: str, to: str) -> Result<(u64, u64), str> needs { Native, std.sys.Fs } {
+    if !drawing.contains("<svg") { return .Err("that is no SVG drawing") }
+    let doc = outlined(drawing)
+    let s = try { svg.render(doc, 2000, 0)? } catch { svg.Error.LimitExceeded => return .Err("the drawing is too large or too detailed"), _ => return .Err("the drawing cannot be read as SVG") }
+    if s.height > 2600 { s = try { svg.render(doc, 0, 2000)? } catch { _ => return .Err("the drawing is too tall") } }
+    let (w, h) = (s.width, s.height)
+    if w == 0 || h == 0 { return .Err("the drawing has no size; give it a viewBox") }
+    let seen = false
+    for i in 0..s.pixels.len() / 4 { if s.pixels[i * 4 + 3] > 0 { seen = true; break } }
+    if !seen { return .Err("nothing in the drawing can be seen; is it complete SVG?") }
+    let png = try { image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: s.pixels.clone() })? } catch { _ => return .Err("the drawing could not be turned into a picture") }
+    if (try std.sys.Fs.write(to, png)).ok() is .None { return .Err("could not write $to") }
+    .Ok((w, h))
+}
