@@ -19,7 +19,7 @@ extern service Native {
     fn called() -> i32 = "emaki_called"
     fn alive(pid: u32) -> i32 = "emaki_alive"
     fn ring(pid: u32) = "emaki_ring"
-    fn there(name: [u8]) -> i32 = "emaki_there"
+    fn which(name: [u8], mut out: [u8]) -> u64 = "emaki_which"
     fn pick_folder(mut out: [u8]) -> u64 = "emaki_pick_folder"
     fn env(name: [u8], value: [u8]) = "emaki_env"
     fn path_first(dir: [u8]) = "emaki_path_first"

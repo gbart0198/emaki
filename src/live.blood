@@ -18,13 +18,19 @@ pub fn notes_dir() -> str needs { Native, std.sys.Env } {
     "${folder(1)}/Emaki"
 }
 
+/// Whether two paths are the same file, however they are written.
+pub fn same_file(a: str, b: str) -> bool {
+    plain_path(a) == plain_path(b)
+}
+priv fn plain_path(p: str) -> str { let out = ""; for c in std.path.normalize(p.replace("\\", "/")).chars() { std.text.push_char(mut out, std.text.lower_char(c)) }; out }
+
 /// The boards that are open now, the one used last first.
-pub fn open_boards(home: str) -> Vec<Open> needs { Native, std.sys.Fs } {
+pub fn open_boards(calls: str) -> Vec<Open> needs { Native, std.sys.Fs } {
     let out: Vec<Open> = []
-    for f in std.sys.Fs.list("$home/open") ?? [] {
+    for f in std.sys.Fs.list("$calls/open") ?? [] {
         if !f.name.ends_with(".json") { continue }
-        let .Some(o) = (try { std.json.decode<Open>(std.sys.Fs.read_text("$home/open/${f.name}")?)? }).ok() else { continue }
-        if Native.alive(o.pid.to_u32()) == 0 { let _ = (try std.sys.Fs.remove("$home/open/${f.name}")).ok(); continue }
+        let .Some(o) = (try { std.json.decode<Open>(std.sys.Fs.read_text("$calls/open/${f.name}")?)? }).ok() else { continue }
+        if Native.alive(o.pid.to_u32()) == 0 { let _ = (try std.sys.Fs.remove("$calls/open/${f.name}")).ok(); continue }
         out.push(o)
     }
     out.sort_by { p, q => q.at.cmp(p.at) }

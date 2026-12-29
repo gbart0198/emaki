@@ -222,7 +222,7 @@ priv fn draw_tag(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, com
 pub fn draw_agent(mut v: ui.View<Msg>, a: App, c: Inks) {
     let g = a.agent
     let on = v.spring("agent-on", if g.on { 1.0 } else { 0.0 }, motion.SETTLE)
-    let said = v.spring("agent-said", if g.said_on { 1.0 } else { 0.0 }, motion.MORPH)
+    let said = v.spring("agent-said", if a.answered() { 1.0 } else { 0.0 }, motion.MORPH)
     let glow = v.spring("agent-glow", if g.on && g.time % 2 == 0 { 1.0 } else { 0.25 }, motion.DRIFT)
     let light = c.bg.r > 0.5
     let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
@@ -239,10 +239,14 @@ pub fn draw_agent(mut v: ui.View<Msg>, a: App, c: Inks) {
         let h = a.card_high()
         let w = CARD + 40.0
         at(mut v, "answer", ui.Rect.new(a.w - w - 20.0, 18.0 - (1.0 - said) * 14.0, w, h), ui.Style { bg: .Some(face), radius: 14.0, clip_children: true, border_w: 1.0, border: .Some(c.text.with_alpha(0.09)), opacity: ui.clamp01(said), group_opacity: true, shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: if light { 0.14 } else { 0.36 } }) { mut v =>
-            ink(mut v, g.who, 20.0, 13.0, 12.5, ui.FACE_REGULAR, c.accent)
-            set_words(mut v, g.page, c, 20.0, 40.0, 1.0, h - 38.0, 1.0, face)
-            // Its last line stays free for how to put it away.
-            v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            let up = v.spring("agent-scroll", g.scroll, motion.SNAP)
+            set_words(mut v, g.page, c, 20.0, 44.0 - up, 1.0, h - 38.0, 1.0, face)
+            // Who says it stays at the top, and the last line free for how to put it away.
+            v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.stack("head", ui.Box { w: .Fill, h: .Fixed(38.0), style: v.style(ui.Style { bg: .Some(face) }) }) { mut v =>
+                    ink(mut v, g.who, 20.0, 13.0, 12.5, ui.FACE_REGULAR, c.accent)
+                    ink(mut v, "\u{E711}", w - 32.0, 14.0, 11.0, ICONS, c.muted)
+                }
                 v.stack("hint", ui.Box { w: .Fill, h: .Fixed(32.0), style: v.style(ui.Style { bg: .Some(face) }) }) { mut v => ink(mut v, "Esc closes · :keep puts it on the board", 20.0, 5.0, 11.5, ui.FACE_REGULAR, c.faint) }
             }
         }

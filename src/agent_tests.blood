@@ -149,3 +149,20 @@ test "words said to the launcher go to the agent" {
     for o in a.out { if o is .Ask { words, .. } { asked = words.clone() } }
     assert asked == "which rooms cannot be reached"
 }
+
+test "one question is one step to undo, another question another" {
+    let a = App.new()
+    a.show("", "# Bell", .None)
+    play_keys(mut a, "<c- >")
+    for q in ["1", "1", "2"] { assert a.agent(Call { who: "Pi", turn: q.clone(), ops: [Op { act: "add", text: "x" }] }, if q == "1" { 1 } else { 900000 }).is_ok() }
+    assert a.desk.board.blocks.len() == 4
+    play_keys(mut a, "u")
+    assert a.desk.board.blocks.len() == 3
+    play_keys(mut a, "u")
+    assert a.desk.board.blocks.len() == 1
+}
+
+test "the same file, however it is written" {
+    assert same_file("C:\\Notes\\A.md", "c:/notes/./x/../a.md")
+    assert !same_file("c:/notes/a.md", "c:/notes/b.md")
+}

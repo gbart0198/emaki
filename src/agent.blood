@@ -19,7 +19,14 @@ namespace emaki
     /// Of a picture, filled in when it is copied.
     pub high: i64 = 0
 }
-@derive(std.Json) pub struct Call { pub who: str, pub ops: Vec<Op> }
+@derive(std.Json) pub struct Call {
+    pub who: str
+    pub ops: Vec<Op>
+    /// The note it is meant for, so that it never lands on another that was opened meanwhile.
+    pub note: str = ""
+    /// The question it belongs to. Everything done for one question is one step to undo.
+    pub turn: str = ""
+}
 @derive(std.Json) pub struct Answer { pub ok: bool, pub said: Vec<str>, pub path: str = "" }
 
 /// The height writing will have, near enough until the window has measured it.
@@ -239,8 +246,9 @@ pub fn App.agent(mut a: App, call: Call, now_ms: u64) -> Result<Vec<str>, str> {
         }
         return .Ok(said)
     }
-    // Steps that follow each other closely are one thing to undo.
-    let again = a.desk.agent_rev == a.desk.rev && a.desk.agent_who == call.who && now_ms < a.desk.agent_at + 120000
+    // Everything done for one question is one thing to undo; without a question, what follows closely.
+    let same = if call.turn.len() > 0 { a.desk.agent_turn == call.turn } else { a.desk.agent_turn.len() == 0 && a.desk.agent_who == call.who && now_ms < a.desk.agent_at + 120000 }
+    let again = same && a.desk.agent_rev == a.desk.rev
     if again { a.desk.rev += 1 } else {
         let after = std.mem.replace(mut a.desk.board, before.clone())
         a.remember()
@@ -249,6 +257,7 @@ pub fn App.agent(mut a: App, call: Call, now_ms: u64) -> Result<Vec<str>, str> {
     a.desk.agent_rev = a.desk.rev
     a.desk.agent_who = call.who.clone()
     a.desk.agent_at = now_ms
+    a.desk.agent_turn = call.turn.clone()
     let (blocks, arrows, changed): (u64, u64, u64) = (0, 0, 0)
     for k in a.desk.board.blocks {
         if before.at(k.id) is .Some(i) { if before.blocks[i].text != k.text || before.blocks[i].x != k.x || before.blocks[i].y != k.y || before.blocks[i].name != k.name { changed += 1 } }

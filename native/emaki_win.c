@@ -371,10 +371,13 @@ int32_t emaki_alive(uint32_t pid) {
 static BOOL CALLBACK ring(HWND h, LPARAM pid) { DWORD own = 0; GetWindowThreadProcessId(h, &own); if (own == (DWORD)pid) PostMessageW(h, RegisterWindowMessageW(L"EmakiCall"), 0, 0); return TRUE; }
 void emaki_ring(uint32_t pid) { EnumWindows(ring, (LPARAM)pid); }
 
-int32_t emaki_there(const uint8_t *name, size_t n) {
-    wchar_t w[256], p[1024];
-    if (!wide(name, n, w, 256)) return 0;
-    return SearchPathW(NULL, w, L".exe", 1024, p, NULL) || SearchPathW(NULL, w, L".cmd", 1024, p, NULL);
+// The full name of a program on the path. The folder one happens to be in does not count.
+uint64_t emaki_which(const uint8_t *name, size_t n, uint8_t *out, size_t cap) {
+    static wchar_t path[32767]; wchar_t w[256], p[1024];
+    DWORD k = GetEnvironmentVariableW(L"PATH", path, 32767);
+    if (!k || k >= 32767 || !wide(name, n, w, 256)) return 0;
+    if (!SearchPathW(path, w, L".exe", 1024, p, NULL) && !SearchPathW(path, w, L".cmd", 1024, p, NULL)) return 0;
+    return p[1] == L':' ? utf8(p, out, cap) : 0;
 }
 uint64_t emaki_pick_folder(uint8_t *out, size_t cap) {
     IFileOpenDialog *d = NULL; IShellItem *it = NULL; PWSTR p = NULL; uint64_t got = 0;
@@ -418,14 +421,23 @@ int32_t emaki_agent_start(const uint8_t *cmd, size_t cn, const uint8_t *dir, siz
     BOOL ok = CreateProcessW(NULL, c, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, d, &si, &pi);
     CloseHandle(in_r); CloseHandle(out_w); CloseHandle(err_w);
     if (!ok) { CloseHandle(in_w); CloseHandle(agent_out); CloseHandle(agent_err); agent_out = agent_err = NULL; return 0; }
+    // In a job it can be stopped with everything it started, and ends when this program does. Without that it does not run.
     agent_job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { .BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
-    SetInformationJobObject(agent_job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
-    AssignProcessToJobObject(agent_job, pi.hProcess);
-    ResumeThread(pi.hThread); CloseHandle(pi.hThread);
-    agent_run = pi.hProcess;
     struct words *w = malloc(sizeof *w + sn);
-    if (w) { w->to = in_w; w->n = sn; memcpy(w->text, say, sn); HANDLE t = CreateThread(NULL, 0, feed, w, 0, NULL); if (t) CloseHandle(t); else CloseHandle(in_w); } else CloseHandle(in_w);
+    HANDLE t = NULL;
+    if (w) { w->to = in_w; w->n = sn; memcpy(w->text, say, sn); }
+    if (!w || !agent_job || !SetInformationJobObject(agent_job, JobObjectExtendedLimitInformation, &lim, sizeof lim) || !AssignProcessToJobObject(agent_job, pi.hProcess)
+        || !(t = CreateThread(NULL, 0, feed, w, CREATE_SUSPENDED, NULL)) || ResumeThread(pi.hThread) == (DWORD)-1) {
+        TerminateProcess(pi.hProcess, 1);
+        if (t) { TerminateThread(t, 0); CloseHandle(t); }
+        free(w); CloseHandle(in_w); CloseHandle(agent_out); CloseHandle(agent_err); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        if (agent_job) CloseHandle(agent_job);
+        agent_out = agent_err = agent_job = NULL;
+        return 0;
+    }
+    ResumeThread(t); CloseHandle(t); CloseHandle(pi.hThread);
+    agent_run = pi.hProcess;
     return 1;
 }
 // How many bytes of its answer were read; the state is 0 while it works, 1 when it ended well, 2 when it did not, and 4 is

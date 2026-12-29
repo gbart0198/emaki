@@ -159,7 +159,15 @@ pub fn show_note(path: str, picked: Vec<u64>) -> str needs { std.sys.Fs } {
 }
 
 /// Steps on a note that no window has open.
-pub fn on_disk(path: str, move call: Call, dir: str) -> Answer needs { Native, std.sys.Fs, std.sys.Clock } {
+pub fn on_disk(path: str, move call: Call, dir: str, calls: str) -> Answer needs { Native, std.sys.Fs, std.sys.Clock } {
+    // One at a time: two agents that read, change and write the same note would lose one of them.
+    let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
+    let .Some(lock) = (try std.sys.Fs.lock_path_within("$calls/on-disk", std.time.seconds(20))).ok() else { return Answer { ok: false, said: ["another agent is changing notes; try again"] } }
+    let done = change_on_disk(path, move call, dir)
+    lock.release()
+    done
+}
+priv fn change_on_disk(path: str, move call: Call, dir: str) -> Answer needs { Native, std.sys.Fs, std.sys.Clock } {
     let a = App.new()
     let disk = Disk {}
     load(mut a, path, mut disk)
@@ -169,7 +177,7 @@ pub fn on_disk(path: str, move call: Call, dir: str) -> Answer needs { Native, s
     if wrong.len() > 0 { return Answer { ok: false, said: [wrong] } }
     for b in mut a.desk.board.blocks { if b.what is .Text && b.h <= 0.0 { b.h = guess_high(b.text, b.w) } }
     match a.desk.board.act(call, 0) {
-        .Err(e) => Answer { ok: false, said: [e] }
+        .Err(e) => { forget_pictures(call, side(path)); Answer { ok: false, said: [e] } }
         .Ok(said) => {
             a.load_open(false)
             a.desk.rev += 1
@@ -179,8 +187,12 @@ pub fn on_disk(path: str, move call: Call, dir: str) -> Answer needs { Native, s
     }
 }
 
+/// Steps that came to nothing leave no copies of pictures.
+priv fn forget_pictures(call: Call, to: str) needs { std.sys.Fs } { for o in call.ops { if o.act == "picture" && o.high > 0 { let _ = (try std.sys.Fs.remove("$to/${o.file}")).ok() } } }
+
 /// A call from the command, done on the open board while the person watches, and saved.
 priv fn answer(mut a: App, move call: Call, dir: str, mut disk: Disk) -> Answer needs { Native, std.sys.Fs, std.sys.Clock } {
+    if call.note.len() > 0 && !same_file(call.note, a.path) { return Answer { ok: false, said: ["the person has opened another note; add --note \"${call.note}\" to go on with this one"] } }
     if a.path.len() == 0 {
         // An agent needs a file to speak of.
         a.path = fresh_path(dir)
@@ -193,8 +205,11 @@ priv fn answer(mut a: App, move call: Call, dir: str, mut disk: Disk) -> Answer 
         let wrong = bring_pictures(mut call, side(a.path))
         if wrong.len() > 0 { return Answer { ok: false, said: [wrong] } }
         match a.agent(call, std.sys.Clock.now() / 1000000) {
-            .Err(e) => return Answer { ok: false, said: [e] }
-            .Ok(said) => { save(mut a, dir, mut disk); return Answer { ok: !a.unsaved(), said, path: a.path.clone() } }
+            .Err(e) => { forget_pictures(call, side(a.path)); return Answer { ok: false, said: [e] } }
+            .Ok(said) => {
+                save(mut a, dir, mut disk)
+                return Answer { ok: !a.unsaved(), said: if a.unsaved() { ["it is on the open board, but could not be saved yet; do not repeat it"] } else { said }, path: a.path.clone() }
+            }
         }
     }
     // Only looking: what is on disk must be what the person sees.
@@ -204,24 +219,34 @@ priv fn answer(mut a: App, move call: Call, dir: str, mut disk: Disk) -> Answer 
     Answer { ok: !a.unsaved(), said: [], path: a.path.clone() }
 }
 
+/// Scripts need the shell of Windows around them, programs do not. Both are named in full, so that nothing in the folder they
+/// work in can take their place.
+priv fn start_of(program: str) -> str { if program.ends_with(".exe") { "\"$program\"" } else { "cmd.exe /d /s /c \"\"$program\"" } }
+priv fn end_of(program: str) -> str { if program.ends_with(".exe") { "" } else { "\"" } }
+priv fn program_of(name: str) -> str needs { Native } {
+    let b: Vec<u8> = Vec.zeroed_u8(4096)
+    let n = Native.which(name, mut b)
+    std_text(b[0..n]).replace("/", "\\")
+}
+
 /// How each harness is started for one question: it may use the emaki command and read, and with a project folder change files there.
-priv fn harness_line(which: u64, model: str, folder: str, here: str, project: bool) -> str needs { Native } {
+priv fn harness_line(which: u64, program: str, model: str, folder: str, here: str, question: str, project: str) -> str needs { Native } {
     // Only what a model's name is made of reaches the command line.
     let m = ""
     for c in model.chars() { if class_of(c, false) == 1 || c == '/' || c == '-' || c == '.' || c == ':' { std.text.push_char(mut m, c) } }
     if which == 0 {
-        let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"$folder*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
+        let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"$folder*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project.len() > 0 { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
         Native.env("OPENCODE_CONFIG_CONTENT", "{\"permissions\":[$rules]}")
-        return "cmd.exe /d /s /c \"opencode run --standalone${if m.len() > 0 { " -m $m" } else { "" }}\""
+        return "${start_of(program)} run --standalone${if m.len() > 0 { " -m $m" } else { "" }}${end_of(program)}"
     }
     if which == 1 {
         // Its rules cannot tell commands apart in PowerShell, so it gets its sandbox: there commands reach only these folders
         // and no network, whatever the person's own setting is.
-        let allow = "\\\"read_file(*)\\\"${if project { ",\\\"write_file(*)\\\"" } else { "" }}"
-        return "agy.exe${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p \"Read the file $folder/question.md and do what it asks.\""
+        let allow = "\\\"read_file(*)\\\"${if project.len() > 0 { ",\\\"write_file(*)\\\"" } else { "" }}"
+        return "\"$program\"${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p \"Read the file $question and do what it asks.\""
     }
-    if which == 2 { return "cmd.exe /d /s /c \"pi -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e \"$here/agents/pi-emaki.ts\" --tools read,grep,find,ls,emaki${if project { ",edit,write" } else { "" }}\"" }
-    "claude.exe -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project { " Edit Write --permission-mode acceptEdits" } else { "" }}"
+    if which == 2 { return "${start_of(program)} -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e \"$here/agents/pi-emaki.ts\" --tools read,grep,find,ls,emaki${if project.len() > 0 { ",edit,write" } else { "" }}${end_of(program)}" }
+    "\"$program\" -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project.len() > 0 { " Edit Write --permission-mode acceptEdits" } else { "" }}"
 }
 
 /// Without the colours and cursor movements meant for terminals.
@@ -306,7 +331,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let marks: Vec<str> = []
     let film_held: u64 = 0
     let awaiting = false
-    if filmed { a.film.on = true; a.film.title = "Emaki/a quiet place to write, draw and think"; a.film.title_on = true; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
+    if filmed { a.film.on = true; a.film.title = if args.len() > 3 { "Emaki/drawing a level with an agent" } else { "Emaki/a quiet place to write, draw and think" }; a.film.title_on = true; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
     let still_at: u64 = 0
     let told = ""
     let was_told_focus = false
@@ -314,14 +339,15 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let stamp: (i64, i64) = (0, 0)
     let heard: Vec<u8> = []
     let aside: Vec<u8> = []
-    let asked_from = ""
+    let turn = ""
+    let question_file = ""
     if live {
         // Agents started from here find the command, and this board.
         Native.path_first(if std.sys.Fs.exists("$here/bin") ?? false { "$here/bin" } else { here })
-        for h in harnesses() { a.harness_there.push(Native.there(h.1) != 0) }
+        for h in harnesses() { a.harness_there.push(program_of(h.1).len() > 0) }
         let saved = std.sys.Fs.read_text(conf) ?? ""
         if !saved.contains("\"agent\":\"") || saved.contains("\"agent\":\"\"") { for i in 0..a.harness_there.len() { if a.harness_there[i] { a.harness = i; break } } }
-        let _ = (try std.sys.Fs.make_dir_all("$home/open")).ok()
+        let _ = (try std.sys.Fs.make_dir_all("$calls/open")).ok()
         let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
     }
     let script = if trial && !filmed && !still { read_script(args[1]) } else { [] }
@@ -468,7 +494,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     let seen = answer(mut a, Call { who: "", ops: [] }, dir, mut disk)
                     let h = harnesses()[a.harness].clone()
                     if !seen.ok { a.say("The note could not be saved, so nobody was asked") }
-                    else if Native.there(h.1) == 0 { a.say("${h.0} is not on this computer. :harness chooses another") }
+                    else if program_of(h.1).len() == 0 { a.say("${h.0} is not on this computer. :harness chooses another") }
                     else {
                         let files = side(a.path)
                         let _ = (try std.sys.Fs.make_dir_all(files)).ok()
@@ -480,21 +506,27 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                             for q in a.desk.board.arrows { if q.id == id { names.push("arrow a$id") } }
                         }
                         let question = asked(words, names, show_note(a.path, about), a.agent.project)
-                        let _ = (try std.sys.write_text("$files/question.md", question)).ok()
+                        turn = "${std.sys.Clock.wall().ns}-${Native.pid()}"
+                        question_file = "$files/question-$turn.md"
+                        if (try std.sys.write_text(question_file, question)).ok() is .None { a.say("The question could not be written down"); continue }
+                        Native.env("EMAKI_TURN", turn)
+                        Native.env("EMAKI_BOUND", "1")
+                        Native.env("EMAKI_PROJECT", a.agent.project)
                         Native.env("EMAKI_NOTE", a.path)
                         Native.env("EMAKI_AS", h.0)
                         Native.env("EMAKI_HOME", home)
                         Native.env("EMAKI_CALLS", calls)
-                        let line = harness_line(a.harness, a.model(), files, here, a.agent.project.len() > 0)
+                        let line = harness_line(a.harness, program_of(h.1), a.model(), files, here, question_file, a.agent.project)
                         heard = []
                         aside = []
-                        asked_from = a.path.clone()
                         if Native.agent_start(line, if a.agent.project.len() > 0 { a.agent.project.clone() } else { files }, question) != 0 {
                             a.agent.on = true
                             a.agent.who = h.0.clone()
                             a.agent.time = 0
                             a.agent.said_on = false
-                        } else { a.say("${h.0} did not start") }
+                            a.agent.scroll = 0.0
+                            a.agent.note = a.path.clone()
+                        } else { let _ = (try std.sys.Fs.remove(question_file)).ok(); a.say("${h.0} did not start") }
                     }
                 }
                 .StopAgent => { if a.agent.on { Native.agent_stop() } else { a.say("No agent is at work") } }
@@ -525,19 +557,13 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             let mine = std.json.encode(Open { pid: Native.pid().to_u64(), path: a.path.clone(), title: title_of(a.ed.lines), selected: if a.desk.shown { a.desk.picked.clone() } else { [] }, at: 0 })
             if mine != told || (a.focused && !was_told_focus) {
                 told = mine.clone()
-                let _ = (try std.sys.Fs.write_atomic("$home/open/${Native.pid()}.json", mine.replace("\"at\":0}", "\"at\":${std.sys.Clock.wall().ns}}"))).ok()
+                let _ = (try std.sys.Fs.write_atomic("$calls/open/${Native.pid()}.json", mine.replace("\"at\":0}", "\"at\":${std.sys.Clock.wall().ns}}"))).ok()
             }
             was_told_focus = a.focused
             // Calls ring; and now and then somebody looks, in case a ring was missed.
             let now = std.sys.Clock.now() / 1000000
             if Native.called() != 0 || now > polled + (if filmed { 60 } else if a.agent.on { 400 } else { 1400 }) {
                 polled = now
-                for c in take_calls(calls, Native.pid()) {
-                    if filmed { if c.1 is .Some(call) { marks.push("${(std.sys.Clock.now() - film_start) / 1000000} call ${std.json.encode(call)}") } }
-                    let said = if c.1 is .Some(call) { answer(mut a, call.clone(), dir, mut disk) } else { Answer { ok: false, said: ["Emaki could not read that"] } }
-                    let _ = (try std.sys.Fs.write_atomic("$calls/${c.0}.answer", std.json.encode(said))).ok()
-                    r.invalidate(ui.app.MAIN)
-                }
                 // The note changed under us, with nothing of ours waiting to be saved: the change is taken in, and can be undone.
                 if a.path.len() > 0 && !a.unsaved() && !a.busy {
                     let file = "${side(a.path)}/board.json"
@@ -550,6 +576,13 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                             if text != disk.text || new is .Some(_) { a.changed_outside(text, new); disk = Disk { text, board }; a.saved = a.ed.rev; a.desk.saved = a.desk.rev; r.invalidate(ui.app.MAIN) }
                         }
                     }
+                }
+                // Then the calls, which now find the board as it is.
+                for c in take_calls(calls, Native.pid()) {
+                    if filmed { if c.1 is .Some(call) { marks.push("${(std.sys.Clock.now() - film_start) / 1000000} call ${std.json.encode(call)}") } }
+                    let said = if c.1 is .Some(call) { answer(mut a, call.clone(), dir, mut disk) } else { Answer { ok: false, said: ["Emaki could not read that"] } }
+                    let _ = (try std.sys.Fs.write_atomic("$calls/${c.0}.answer", std.json.encode(said))).ok()
+                    r.invalidate(ui.app.MAIN)
                 }
             }
             if a.agent.on {
@@ -572,7 +605,10 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     let shown_said = if a.agent.said.len() > 1500 { "${a.agent.said[0..a.agent.said.floor_char_boundary(1500)]}…" } else { a.agent.said.clone() }
                     a.agent.page = set_page(shown_said, CARD, 14.5, mut meter) { ask, mut widths => let _ = r.with_window(ui.app.MAIN) { w => for key in ask { let q = meter_ask(key); widths.push(w.measure_text(q.2, q.0, q.1, "")) } } }
                     a.agent.said_on = true
-                    let _ = (try std.sys.Fs.remove("${side(asked_from)}/question.md")).ok()
+                    if !a.answered() { a.say("${a.agent.who} has answered on the note you asked from") }
+                    // The answer covers a corner; the board makes room for it if nobody is busy there.
+                    else if a.desk.shown && !a.desk.writing && !a.open && a.desk.act is .None && a.w > 900.0 { let was = std.mem.replace(mut a.desk.picked, []); a.see_all(); a.desk.picked = was }
+                    let _ = (try std.sys.Fs.remove(question_file)).ok()
                     r.invalidate(ui.app.MAIN)
                 }
             }
@@ -617,7 +653,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             r.invalidate(ui.app.MAIN)
         }
     }
-    if live { let _ = (try std.sys.Fs.remove("$home/open/${Native.pid()}.json")).ok() }
+    if live { let _ = (try std.sys.Fs.remove("$calls/open/${Native.pid()}.json")).ok() }
     if still { return 0 }
     save(mut a, dir, mut disk)
     if a.unsaved() && !trial {

@@ -49,20 +49,26 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     let cmd = args[0].clone()
     let a = sort_out(args.slice(1, args.len()))
     if a.bad.len() > 0 { return sorry(a.bad) }
-    let home = emaki.home()
+    let calls = emaki.calls_dir()
     let dir = emaki.notes_dir()
-    let open = emaki.open_boards(home)
+    let open = emaki.open_boards(calls)
 
+    if cmd == "notes" && (std.sys.Env.var("EMAKI_BOUND") ?? "").len() > 0 { return sorry("you were asked about one board and can only work on that one; `emaki show` shows it") }
     if cmd == "notes" {
         for n in emaki.read_notes(dir) {
             let here: str = ""
-            for o in open { if o.path == n.path { here = "  (open)" } }
+            for o in open { if emaki.same_file(o.path, n.path) { here = "  (open)" } }
             say("${n.title}  ${n.when}$here\n  ${n.path}")
         }
         for o in open { if o.path.len() == 0 { say("a new note without words yet  (open)") } }
         return 0
     }
 
+    // An agent that was asked from a board stays on it.
+    let bound = (std.sys.Env.var("EMAKI_BOUND") ?? "").len() > 0
+    let home_note = std.sys.Env.var("EMAKI_NOTE") ?? ""
+    if bound && (home_note.len() == 0 || (a.note.len() > 0 && !emaki.same_file(a.note, home_note))) { return sorry("you were asked about one board and can only work on that one; leave --note out") }
+    if bound && a.out.len() > 0 { return sorry("leave --out out; the picture goes beside the note") }
     // Which note: the one asked for, the one the agent was asked from, or the one the person has open.
     let want = if a.note.len() > 0 { a.note.replace("\\", "/") } else { (std.sys.Env.var("EMAKI_NOTE") ?? "").replace("\\", "/") }
     let live: Option<emaki.Open> = .None
@@ -75,11 +81,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             if like.len() != 1 { return sorry(if like.len() == 0 { "no note is called \"$want\". `emaki notes` lists them" } else { "more than one note is called like \"$want\"; give its path. `emaki notes` lists them" }) }
             path = like[0].clone()
         }
-        for o in open { if o.path == path { live = .Some(o.clone()) } }
+        path = full(path)
+        for o in open { if emaki.same_file(o.path, path) { live = .Some(o.clone()) } }
     } else if open.len() > 0 { live = .Some(open[0].clone()); path = open[0].path.clone() }
     else { return sorry("no board is open. Open one in Emaki, or add --note with a title or path. `emaki notes` lists them") }
 
-    let call = emaki.Call { who: who(), ops: [] }
+    let call = emaki.Call { who: who(), ops: [], note: path.clone(), turn: std.sys.Env.var("EMAKI_TURN") ?? "" }
     let w = a.words
     let op = a.op.clone()
     if cmd == "show" || cmd == "look" {}
@@ -108,13 +115,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
 
     // The open board does it itself, in front of the person; any other is changed on disk by the same steps.
     let answer = if live is .Some(o) {
-        match emaki.call_app(emaki.calls_dir(), o, call) { .Ok(x) => x, .Err(e) => return sorry(e) }
-    } else { emaki.on_disk(path, move call, dir) }
+        match emaki.call_app(calls, o, call) { .Ok(x) => x, .Err(e) => return sorry(e) }
+    } else { emaki.on_disk(path, move call, dir, calls) }
     if !answer.ok { return sorry(if answer.said.len() > 0 { answer.said[0].clone() } else { "that did not work" }) }
     path = if answer.path.len() > 0 { answer.path.clone() } else { path }
     for s in answer.said { say(s) }
 
-    if cmd == "show" { say(emaki.show_note(path, if live is .Some(o) { selected(home, o.pid) } else { [] })) }
+    if cmd == "show" { say(emaki.show_note(path, if live is .Some(o) { selected(calls, o.pid) } else { [] })) }
     if cmd == "look" {
         let out = if a.out.len() > 0 { full(a.out) } else { emaki.picture_of(path) }
         let list: Vec<str> = ["--look", path.clone(), out.clone()]
@@ -129,7 +136,7 @@ priv fn full(p: str) -> str needs { emaki.Native } {
     let q = p.replace("\\", "/")
     if q.len() > 1 && (q.byte(1) == ':' || q.byte(0) == '/') { q } else { "${emaki.folder(3)}/$q" }
 }
-priv fn selected(home: str, pid: u64) -> Vec<u64> needs { emaki.Native, std.sys.Fs } {
-    for o in emaki.open_boards(home) { if o.pid == pid { return o.selected.clone() } }
+priv fn selected(calls: str, pid: u64) -> Vec<u64> needs { emaki.Native, std.sys.Fs } {
+    for o in emaki.open_boards(calls) { if o.pid == pid { return o.selected.clone() } }
     []
 }

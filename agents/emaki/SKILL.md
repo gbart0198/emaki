@@ -37,6 +37,7 @@ Text can come from standard input with "-". Add --note "title or path" to work o
 
 Good manners:
 - The arrangement is the person's. Add beside it; move, rewrite or remove their blocks only when asked to.
+- Put a new block close to what it connects to, where its arrows stay short and do not run behind other blocks.
 - Keep blocks short: a title and a few lines. Put a remark beside what it is about and connect it when that helps.
 - Arrows mean what the person says they mean. If that is not clear, say what you took them for.
 - The person does not see ids. In your answer and in text on the board, call blocks by their names.

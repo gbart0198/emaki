@@ -57,6 +57,7 @@ pub struct Desk {
     pub agent_rev: u64 = 0xffff_ffff_ffff
     pub agent_who: str = ""
     pub agent_at: u64 = 0
+    pub agent_turn: str = ""
 }
 pub fn Desk.of(board: Board) -> Desk { Desk { board: board.clone() } }
 
@@ -160,9 +161,11 @@ priv fn App.board_undo(mut a: App, back: bool) {
 
 /// Looks at a part of the board as large as fits.
 pub fn App.look_at(mut a: App, x0: f32, y0: f32, x1: f32, y1: f32) {
+    // An answer in the corner keeps its side.
+    let aside: f32 = if a.answered() && a.w > 900.0 { CARD + 60.0 } else { 0.0 }
     let room = if a.still { a.h - 60.0 } else { a.h - BAR_H - 100.0 }
-    a.desk.zoom = hi(lo(lo((a.w - (if a.still { 60.0 } else { 80.0 })) / hi(x1 - x0, 1.0), room / hi(y1 - y0, 1.0)), 1.0), 0.08)
-    a.desk.x = (x0 + x1) / 2.0
+    a.desk.zoom = hi(lo(lo((a.w - aside - (if a.still { 60.0 } else { 80.0 })) / hi(x1 - x0, 1.0), room / hi(y1 - y0, 1.0)), 1.0), 0.08)
+    a.desk.x = (x0 + x1) / 2.0 + aside / 2.0 / a.desk.zoom
     a.desk.y = (y0 + y1) / 2.0 + (if a.still { 0.0 } else { 18.0 }) / a.desk.zoom
     a.desk.glide = true
     a.desk.placed = true

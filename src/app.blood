@@ -100,10 +100,17 @@ pub struct Agent {
     pub time: u64 = 0
     pub said: str = ""
     pub said_on: bool = false
+    /// The note the question was about, and how far its answer is scrolled.
+    pub note: str = ""
+    pub scroll: f32 = 0.0
     pub page: Page = Page {}
     pub project: str = ""
 }
 pub const CARD: f32 = 340.0
+/// Whether there is an answer to show on this note.
+pub fn App.answered(a: App) -> bool { a.agent.said_on && a.agent.note == a.path }
+/// Whether a point of the window is on the answer.
+priv fn App.on_card(a: App, x: f32, y: f32) -> bool { a.answered() && x > a.w - CARD - 60.0 && x < a.w - 20.0 && y > 18.0 && y < 18.0 + a.card_high() }
 
 pub fn App.new() -> App { App { ed: blank(), launch: Launch {}, desk: Desk.of(Board.of("")) } }
 /// An empty note is ready to be written in.
@@ -264,7 +271,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .AskAt => { let words = a.launch.query.trim().clone(); if a.agent.on { a.say("${a.agent.who} is still at work") } else if words.len() > 0 { a.stop_writing(); a.out.push(.Save); a.out.push(.Ask { words, about: a.desk.picked.clone() }) } }
         .StopAgent => a.out.push(.StopAgent)
         .Accept => { a.remember(); for b in mut a.desk.board.blocks { b.by = "" }; for r in mut a.desk.board.arrows { r.by = "" } }
-        .KeepAnswer => { if a.agent.said.len() > 0 { a.keep_answer() } else { a.say("There is no answer to keep") } }
+        .KeepAnswer => { if a.agent.said.len() > 0 && a.agent.note == a.path { a.keep_answer() } else { a.say("There is no answer to keep") } }
         .Harness => { a.list(.Harness); return }
         .Model => { a.list(.Model); a.launch.query = a.model(); a.refind(); return }
         .Modelled => { while a.models.len() <= a.harness { a.models.push("") }; a.models[a.harness] = a.launch.query.trim().clone(); a.out.push(.Settings) }
@@ -392,7 +399,7 @@ priv fn App.key(mut a: App, k: Key, shift: bool) {
     if shortcut(k, shift) is .Some(c) { a.run(c); return }
     if a.search is .Some(_) { a.search_key(k); return }
     // Esc puts an answer away first.
-    if k.ch == K_ESC && a.agent.said_on && (a.ed.idle() || (a.desk.shown && !a.desk.writing)) { a.agent.said_on = false; return }
+    if k.ch == K_ESC && a.answered() && (a.ed.idle() || (a.desk.shown && !a.desk.writing)) { a.agent.said_on = false; return }
     if a.desk.shown && !a.desk.writing { a.desk_key(k, shift); return }
     // On the board Esc leaves the block once the editor has nothing to leave itself.
     if a.desk.writing && k.ch == K_ESC && a.ed.idle() { a.stop_writing(); return }
@@ -546,7 +553,11 @@ pub fn App.update(mut a: App, move m: Msg) {
                 else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() { a.open = false }
                 return
             }
-            if a.agent.said_on && x > a.w - CARD - 72.0 && x < a.w - 16.0 && y > 16.0 && y < 16.0 + a.card_high() { a.agent.said_on = false; return }
+            if a.on_card(x, y) {
+                // The cross in its corner closes it.
+                if x > a.w - 64.0 && y < 60.0 { a.agent.said_on = false }
+                return
+            }
             if a.desk.shown { a.desk_down(x, y, clicks, button, shift); return }
             if button != 0 { return }
             let g = a.place()
@@ -570,6 +581,7 @@ pub fn App.update(mut a: App, move m: Msg) {
         }
         .Lift => { a.dragging = false; a.desk_lift() }
         .Wheel { x, dy, y, dx, ctrl, shift } => {
+            if !a.open && a.on_card(x, y) { a.agent.scroll = lo(hi(a.agent.scroll + dy, 0.0), hi(a.agent.page.h + 84.0 - a.card_high(), 0.0)); return }
             let g = a.place()
             if a.open {
                 let last = less(a.launch.found.len(), SHOWN)

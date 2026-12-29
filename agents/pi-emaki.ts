@@ -1,9 +1,31 @@
 // Gives Pi the emaki command as a tool of its own, so that it can work on a board without a shell.
 import { spawn } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+// Where a file really is, also one that is not there yet.
+function real(path: string): string {
+  let up = resolve(path);
+  const rest: string[] = [];
+  while (!existsSync(up) && dirname(up) !== up) {
+    rest.unshift(up.slice(dirname(up).length).replace(/^[\\/]+/, ""));
+    up = dirname(up);
+  }
+  return [realpathSync.native(up), ...rest].join(sep);
+}
+
 export default function (pi: ExtensionAPI) {
+  // Asked from a board, Pi changes files in the project folder and nowhere else.
+  pi.on("tool_call", async (event) => {
+    if (event.toolName !== "edit" && event.toolName !== "write") return;
+    const project = process.env.EMAKI_PROJECT;
+    const path = String((event.input as { path?: unknown }).path ?? "");
+    const inside = project && path ? relative(real(project), real(path)) : "..";
+    if (inside.startsWith("..") || isAbsolute(inside)) return { block: true, reason: "Only files in the project folder may be changed." };
+  });
+
   pi.registerTool({
     name: "emaki",
     label: "Emaki",
