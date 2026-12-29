@@ -1,0 +1,420 @@
+/// The window, the loop, and everything that touches the disk, the clipboard and the speaker.
+namespace calm
+
+priv fn folder(which: u32) -> str needs { Native } {
+    let b: Vec<u8> = Vec.zeroed_u8(2048)
+    let n = Native.folder(which, mut b)
+    std.text.from_utf8_slice(b[0..n]) ?? ""
+}
+
+priv struct Shot { name: str, keys: str, wait: u64 }
+
+/// The folder with a note's pictures and board: "Day.md" has "Day.files".
+priv fn side(path: str) -> str { "${if path.ends_with(".md") { path[0..path.len() - 3] } else { path }}.files" }
+
+/// Saves a note that changed: the words, and the board if there is one. A note changed by another program meanwhile keeps
+/// that version, and ours goes beside it.
+pub struct Disk { pub text: str = "", pub board: str = "" }
+
+priv fn save(mut a: App, dir: str, mut on_disk: Disk) needs { std.sys.Fs, std.sys.Clock } {
+    let disk = on_disk.text.clone()
+    save_note(mut a, dir, mut disk, mut on_disk.board)
+    on_disk.text = disk
+}
+priv fn save_note(mut a: App, dir: str, mut disk: str, mut board: str) needs { std.sys.Fs, std.sys.Clock } {
+    if !a.unsaved() { return }
+    // Words being written count too, without ending the writing.
+    let open = a.ed.text()
+    let text = ""
+    for b in a.desk.board.blocks { if b.id == MAIN { text = if a.desk.open == MAIN { open.clone() } else { b.text.clone() } } }
+    let used = a.desk.board.used()
+    let fresh = a.path.len() == 0
+    if fresh {
+        if text.trim().len() == 0 && !used { a.saved = a.ed.rev; a.desk.saved = a.desk.rev; return }
+        a.path = fresh_path(dir)
+        disk = ""
+    } else if (try std.sys.Fs.read_text(a.path)).ok() is .Some(now) {
+        if now != disk && now != text {
+            let old = side(a.path)
+            a.path = fresh_path(dir)
+            disk = ""
+            board = ""
+            fresh = true
+            // Its pictures come along.
+            if used { let _ = (try std.sys.Fs.make_dir_all(side(a.path))).ok(); for b in a.desk.board.blocks { if b.file.len() > 0 { let _ = (try std.sys.Fs.copy_file("$old/${b.file}", "${side(a.path)}/${b.file}")).ok() } } }
+            a.toast = "Changed elsewhere: saved as a new note"
+            a.toast_on = true
+        }
+    }
+    let ok = true
+    if fresh || text != disk || !(std.sys.Fs.exists(a.path) ?? false) { if (try std.sys.Fs.write_atomic(a.path, text)).ok() is .Some(_) { disk = text.clone() } else { ok = false } }
+    let file = "${side(a.path)}/board.json"
+    if ok && (used || (std.sys.Fs.exists(file) ?? false)) {
+        let blocks = a.desk.board.saved()
+        for i in 0..a.desk.board.blocks.len() { if a.desk.board.blocks[i].id == a.desk.open && a.desk.open != MAIN { blocks[i].text = open.clone() } }
+        let json = std.json.encode(SavedBoard { shown: a.desk.shown, x: tenths(a.desk.x), y: tenths(a.desk.y), zoom: (a.desk.zoom * 1000.0).to_i64(), blocks })
+        let _ = (try std.sys.Fs.make_dir_all(side(a.path))).ok()
+        // A board that is not the one we left there is somebody else's: it is kept beside ours.
+        let there = std.sys.Fs.read_text(file) ?? ""
+        if there.len() > 0 && there != board && there != json && !keep_aside(file, side(a.path)) { ok = false; a.toast = "The board changed elsewhere, and could not be kept"; a.toast_on = true; return }
+        ok = (try std.sys.Fs.write_atomic(file, json)).ok() is .Some(_)
+        if ok { board = json }
+    }
+    if ok { a.saved = a.ed.rev; a.desk.saved = a.desk.rev } else { a.toast = "Could not save to $dir"; a.toast_on = true }
+}
+
+/// A copy of a board under a name nobody has yet.
+priv fn keep_aside(file: str, folder: str) -> bool needs { std.sys.Fs } {
+    let n: u64 = 1
+    while std.sys.Fs.exists("$folder/board-other-$n.json") ?? false { n += 1 }
+    (try std.sys.Fs.copy_file(file, "$folder/board-other-$n.json")).ok() is .Some(_)
+}
+
+priv fn load(mut a: App, path: str, mut on_disk: Disk) needs { std.sys.Fs } {
+    // A note that could not be saved stays open.
+    if a.unsaved() { return }
+    if path.len() == 0 { on_disk = Disk {}; a.show("", "", .None); return }
+    let .Some(t) = (try std.sys.Fs.read_text(path)).ok() else { a.toast = "Could not open that note"; a.toast_on = true; return }
+    let file = "${side(path)}/board.json"
+    let board: Option<SavedBoard> = .None
+    let json = ""
+    if std.sys.Fs.exists(file) ?? false {
+        json = std.sys.Fs.read_text(file) ?? ""
+        board = (try { std.json.decode<SavedBoard>(json)? }).ok()
+        // A board that cannot be read is kept aside when ours is saved, never written over.
+        if board is .None { json = ""; a.toast = "The board of this note could not be read"; a.toast_on = true }
+    }
+    a.show(path, t, board)
+    on_disk = Disk { text: t, board: json }
+}
+
+/// Files that were dropped, pasted or picked, one to a line, become blocks at a point of the board.
+priv fn bring(mut a: App, files: str, at: Option<(f32, f32)>, dir: str, mut disk: Disk) needs { std.sys.Fs, std.sys.Clock, Native } {
+    let far = !a.desk.shown || at is .None
+    if !a.desk.shown { a.flip() }
+    a.stop_writing()
+    if a.path.len() == 0 {
+        // Pictures live beside their note, so the note needs its name now.
+        a.path = fresh_path(dir)
+        if (try std.sys.Fs.write_atomic(a.path, "")).ok() is .None { a.path = ""; a.toast = "Could not save to $dir"; a.toast_on = true; return }
+        disk = Disk {}
+    }
+    let (x, y) = at ?? a.free_place()
+    let to = side(a.path)
+    let _ = (try std.sys.Fs.make_dir_all(to)).ok()
+    for path in split_lines(files) {
+        if path.len() == 0 { continue }
+        if path.ends_with(".md") || path.ends_with(".txt") {
+            if (try std.sys.Fs.read_text(path)).ok() is .Some(t) { a.remember(); let id = a.desk.board.add(Block { id: 0, what: .Text, x, y, w: CARD_W, base: CARD_W, text: std.text.join(split_lines(t), "\n") }); a.desk.picked = [id]; x += CARD_W + 36.0 }
+            continue
+        }
+        let (w, h) = (0u32, 0u32)
+        if Native.image_open(path, 2048, mut w, mut h) == 0 { a.toast = "That is not a picture I can open"; a.toast_on = true; continue }
+        let dot: u64 = 0
+        for i in 0..path.len() { if path.byte(i) == '.' { dot = i } }
+        let n: u64 = 1
+        let name = "picture-1${path[dot..path.len()]}"
+        while std.sys.Fs.exists("$to/$name") ?? false { n += 1; name = "picture-$n${path[dot..path.len()]}" }
+        // A pasted picture is in the folder already.
+        if path.starts_with("$to/") { name = path[to.len() + 1..path.len()].clone() }
+        else if (try std.sys.Fs.copy_file(path, "$to/$name")).ok() is .None { a.toast = "Could not copy that picture"; a.toast_on = true; continue }
+        // Dropped, it lands with its middle under the pointer.
+        let wide = lo(w.to_f32(), 440.0)
+        let (dx, dy) = if at is .Some(_) { (wide / 2.0, wide * h.to_f32() / w.to_f32() / 2.0) } else { (0.0f32, 0.0f32) }
+        a.add_picture(name, w.to_f32(), h.to_f32(), x - dx, y - dy)
+        x += lo(w.to_f32(), 440.0) + 36.0
+    }
+    // Something put down out of sight is worth a step back.
+    if far { let was = std.mem.replace(mut a.desk.picked, []); a.see_all(); a.desk.picked = was }
+}
+
+priv const DAY: str = "%A %e %B %Y"
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide { Native, ui.WindowHost } {
+    let args = std.os.args()
+    let here = folder(0)
+    // --shots FILE FOLDER: plays keys and takes pictures, without a window, for checking how it looks.
+    // --film FILE FOLDER does the same in real time, and writes a film and the times of its keys.
+    let filmed = args.len() >= 3 && args[0] == "--film"
+    let trial = filmed || (args.len() >= 3 && args[0] == "--shots")
+    let dir = if trial { args[2].clone() } else { "${folder(1)}/Calm Notes" }
+    let conf = if trial { "$dir/settings.json" } else { "${folder(2)}/calm-notes/settings.json" }
+    let _ = (try std.sys.Fs.make_dir_all(dir)).ok()
+    let a = App.new()
+    let disk = Disk {}
+    if (try { std.json.decode<Settings>(std.sys.Fs.read_text(conf)?)? }).ok() is .Some(s) { a.apply_settings(s) }
+    if !trial && args.len() > 0 { let p = args[0].replace("\\", "/"); load(mut a, p, mut disk) }
+    let speaker = if trial { false } else { Native.sound_open() != 0 }
+    let loaded: Vec<u64> = []
+    defer Native.sound_close()
+
+    let r = if trial { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
+    defer r.close()
+    for f in [(MONO, "IBMPlexMono-Regular"), (MONO_BOLD, "IBMPlexMono-SemiBold"), (MONO_ITALIC, "IBMPlexMono-Italic"), (SERIF, "IBMPlexSerif-Regular"), (SERIF_BOLD, "IBMPlexSerif-SemiBold"), (SERIF_ITALIC, "IBMPlexSerif-Italic")] {
+        let path = "$here/fonts/${f.1}.ttf"
+        if std.sys.Fs.exists(path) ?? false { r.font(f.0, path) } else { r.font(f.0, if f.0 < SERIF { "Cascadia Mono" } else { "Georgia" }) }
+    }
+
+    r.font(ICONS, "Segoe Fluent Icons")
+    let tex: Map<str, Tex> = Map.new()
+    let listening = false
+    let meter = Meter {}
+    let seed: u64 = 99
+    let drawn: (u64, u64, u64) = (std.u64.MAX, 0, 0)
+    let clip = ""
+    let was_focused = false
+    let start = std.sys.Clock.now()
+    let beats = if filmed { read_film(std.sys.Fs.read_text(args[1]) ?? "") } else { [] }
+    let beat: u64 = 0
+    let frames: u64 = 0
+    let film_start: u64 = 0
+    let shown: u64 = 0
+    let px: Vec<u8> = if filmed { Vec.zeroed_u8(2560 * 1440 * 4) } else { [] }
+    let taps: Vec<str> = []
+    if filmed { a.film.on = true; a.film.title = "Calm Notes/a quiet place to write, draw and think"; a.film.title_on = true; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
+    let script = if trial && !filmed { read_script(args[1]) } else { [] }
+    let step: u64 = 0
+    let due: u64 = 0
+
+    while r.next(mut a, { a, mut sh => shell(a, mut sh) }, draw, { mut a, move m, mut c =>
+        // All keys go to one place, also after the window comes back.
+        if m is .Size { .. } | .Down { .. } { c.focus(ui.key("root")) }
+        a.update(move m)
+    }) {
+        // Without a window there is no screen to say when the next picture is due.
+        if trial { let now = std.sys.Clock.now(); if now - shown > 15000000 { shown = now; r.invalidate(ui.app.MAIN) } }
+        if filmed {
+            if film_start == 0 {
+                // Everything is loaded once before the camera runs.
+                if (std.sys.Clock.now() - start) / 1000000 > 900 {
+                    let _ = Native.film_open("ffmpeg -v error -y -f rawvideo -pix_fmt bgra -s 2560x1440 -r 60 -i - -c:v h264_nvenc -preset p4 -rc constqp -qp 14 -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -pix_fmt yuv420p \"$dir/film.mkv\"")
+                    film_start = std.sys.Clock.now()
+                }
+            } else {
+                let ms = ((std.sys.Clock.now() - film_start) / 1000000)
+                while beat < beats.len() && beats[beat].0 <= ms { a.play(beats[beat].1); beat += 1; r.invalidate(ui.app.MAIN) }
+                let want = ms * 60 / 1000 + 1
+                if want > frames {
+                    let _ = r.with_window(ui.app.MAIN) { w => let _ = w.read_pixels(mut px) }
+                    Native.film_frame(px, (want - frames).to_u32())
+                    frames = want
+                }
+                for o in a.out { if o is .Tap(t) { let file: str = match t { .Letter(n) => "press-GENERIC_R$n", .Space => "press-SPACE", .Enter => "press-ENTER", .Back => "press-BACKSPACE", .Release => "release-GENERIC" }; taps.push("$ms ${voices()[a.voice()].dir}/$file") } }
+                if beat >= beats.len() { Native.film_close(); let _ = (try std.sys.write_text("$dir/taps.txt", std.text.join(taps, "\n"))).ok(); r.request_quit() }
+            }
+            r.wake_now()
+        } else if trial {
+            // Time for the springs to arrive before each picture.
+            let ms = (std.sys.Clock.now() - start) / 1000000
+            if step < script.len() {
+                if due == 0 { play_keys(mut a, script[step].keys); r.invalidate(ui.app.MAIN); due = ms + script[step].wait }
+                else if ms >= due {
+                    let out = "$dir/${script[step].name}.png"
+                    let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(out) }
+                    step += 1
+                    due = 0
+                }
+            } else { r.request_quit() }
+            r.wake_now()
+        }
+        let work = std.mem.replace(mut a.out, [])
+        for o in move work {
+            match move o {
+                .Tap(t) => {
+                    let voice = a.voice()
+                    if speaker && voice > 0 {
+                        // Recordings are read when they are first typed with.
+                        if !loaded.contains(voice) { loaded.push(voice); load_voice(voice, "$here/sounds") }
+                        play_tap(voice, t, a.volume, mut seed)
+                    }
+                }
+                .Save => save(mut a, dir, mut disk)
+                .Copy(s) => { let _ = r.with_window(ui.app.MAIN) { w => let _ = w.clipboard_write(s) }; clip = s }
+                .Paste => {
+                    // A picture or files on the clipboard go on the board.
+                    if !a.open && a.search is .None {
+                        if a.path.len() == 0 { a.path = fresh_path(dir); a.desk.rev += 1 }
+                        let to = side(a.path)
+                        let had = std.sys.Fs.exists(to) ?? false
+                        let _ = (try std.sys.Fs.make_dir_all(to)).ok()
+                        let n: u64 = 1
+                        while std.sys.Fs.exists("$to/pasted-$n.png") ?? false { n += 1 }
+                        let names: Vec<u8> = Vec.zeroed_u8(65536)
+                        let found = Native.clip_picture("$to/pasted-$n.png", mut names)
+                        if found == 1 { bring(mut a, "$to/pasted-$n.png", .None, dir, mut disk); continue }
+                        if found > 1 { let s = std.text.from_utf8_slice(names[0..found & 0xffffff]) ?? ""; bring(mut a, s, .None, dir, mut disk); continue }
+                        if !had { let _ = (try std.sys.Fs.remove_tree(to)).ok() }
+                    }
+                    let got: Option<str> = .None
+                    let _ = r.with_window(ui.app.MAIN) { w => got = w.clipboard_read() }
+                    if got is .Some(s) { a.paste(s) }
+                }
+                .ReadNotes => { save(mut a, dir, mut disk); a.notes = read_notes(dir); a.refind() }
+                .PickPicture => {
+                    let name: Vec<u8> = Vec.zeroed_u8(4096)
+                    let n = Native.pick_picture(mut name)
+                    if n > 0 { let s = std.text.from_utf8_slice(name[0..n]) ?? ""; let middle = (a.desk.x - 220.0, a.desk.y - 160.0); bring(mut a, s, if a.desk.shown && !a.desk.board.used() { .Some(middle) } else { .None }, dir, mut disk) }
+                }
+                .Bring { files, x, y } => { let at = a.to_board(x, y); bring(mut a, files, .Some(at), dir, mut disk) }
+                .Load(p) => {
+                    load(mut a, p, mut disk)
+                    // What was typed meanwhile arrives.
+                    drawn = (std.u64.MAX, 0, 0)
+                    a.busy = false
+                    for q in move std.mem.replace(mut a.later, []) { a.update(move q) }
+                }
+                .Delete => {
+                    if a.path.len() > 0 {
+                        let bin = "$dir/.trash"
+                        let _ = (try std.sys.Fs.make_dir_all(bin)).ok()
+                        save(mut a, dir, mut disk)
+                        if a.unsaved() { continue }
+                        let to = fresh_path(bin)
+                        // The pictures go first: if they cannot, nothing does.
+                        let files = side(a.path)
+                        if (std.sys.Fs.exists(files) ?? false) && (try std.sys.Fs.rename(files, side(to))).ok() is .None { a.toast = "Could not move that note"; a.toast_on = true; continue }
+                        if (try std.sys.Fs.rename(a.path, to)).ok() is .Some(_) { a.show("", "", .None); disk = Disk {}; a.toast = "Moved to .trash in the notes folder" } else { a.toast = "Could not move that note" }
+                    } else { a.show("", "", .None); a.toast = "Cleared" }
+                    a.toast_on = true
+                }
+                .Folder => Native.open(dir.replace("/", "\\"))
+                .Open(url) => if url.starts_with("https://") || url.starts_with("http://") { Native.open(url) }
+                .Settings => {
+                    let _ = (try { if !trial { std.sys.Fs.make_dir_all("${folder(2)}/calm-notes")? }; std.sys.write_text(conf, std.json.encode(a.settings()))? }).ok()
+                }
+                .FullScreen => { let _ = r.send(mut a, ui.app.MAIN, Msg.Lift) { mut _a, move _m, mut c => c.fullscreen() } }
+                .Quit => if !a.unsaved() { r.request_quit() }
+            }
+            r.invalidate(ui.app.MAIN)
+        }
+        if a.focused && !was_focused && !trial {
+            // What was copied in another program is what p puts down.
+            let _ = r.with_window(ui.app.MAIN) { w => if w.clipboard_read() is .Some(s) { if s != clip { a.ed.take_clip(s); clip = s } } }
+            a.today = if (try std.time.local(std.sys.Clock.wall())).ok() is .Some(d) { std.time.format_civil(d, DAY).replace("  ", " ") } else { "" }
+        }
+        was_focused = a.focused
+        if !trial {
+            if !listening { listening = Native.drops_begin() != 0 }
+            let names: Vec<u8> = Vec.zeroed_u8(65536)
+            let (x, y) = (0.0f32, 0.0f32)
+            let n = Native.drops_take(mut names, mut x, mut y)
+            if n > 0 {
+                let s = std.text.from_utf8_slice(names[0..n]) ?? ""
+                let at: Option<(f32, f32)> = if a.desk.shown { .Some(a.to_board(x, y)) } else { .None }
+                bring(mut a, s, at, dir, mut disk)
+                r.invalidate(ui.app.MAIN)
+            }
+        }
+        if a.tex.len() == 0 && tex.len() > 0 {
+            // Pictures of the last note make room.
+            let _ = r.with_window(ui.app.MAIN) { mut w => tex.for_each { _k, t => w.release_image(t.image) } }
+            tex = Map.new()
+        }
+        if a.desk.shown || a.desk.board.used() {
+            // Pictures come from their files once, writing is set anew when it changed.
+            for i in 0..a.desk.board.blocks.len() {
+                let b = a.desk.board.blocks[i].clone()
+                if b.what is .Picture && !tex.contains(b.file) {
+                    let (w, h) = (0u32, 0u32)
+                    let t = Tex { image: ui.ImageId.none(), w: 1.0, h: 1.0 }
+                    if Native.image_open("${side(a.path)}/${b.file}", 2048, mut w, mut h) != 0 {
+                        let px: Vec<u8> = Vec.zeroed_u8(w.to_u64() * h.to_u64() * 4)
+                        if Native.image_pixels(mut px) != 0 { let _ = r.with_window(ui.app.MAIN) { mut v => t = Tex { image: v.upload_image(px, w.to_u64(), h.to_u64()), w: w.to_f32(), h: h.to_f32() } } }
+                    }
+                    tex.insert(b.file.clone(), t)
+                    a.tex.insert(b.file.clone(), t)
+                    r.invalidate(ui.app.MAIN)
+                }
+                if !(b.what is .Text) { continue }
+                let same = false
+                if a.desk.pages.get_view(b.id) is .Some(d) { same = d.text == b.text && d.w == b.w }
+                if same { continue }
+                let page = set_page(b.text, b.w - PAD_X * 2.0, 17.0, mut meter) { ask, mut widths => let _ = r.with_window(ui.app.MAIN) { w => for key in ask { let q = meter_ask(key); widths.push(w.measure_text(q.2, q.0, q.1, "")) } } }
+                a.desk.pages.insert(b.id, Drawn { text: b.text.clone(), w: b.w, page: move page })
+                r.invalidate(ui.app.MAIN)
+            }
+        }
+        // The page follows the text.
+        let g = a.place()
+        let want = (a.ed.rev, a.visit, (g.page_text_w * 8.0).to_u64() * 100 + (a.zoom * 10.0).to_u64())
+        if a.split && !a.desk.shown && want != drawn {
+            drawn = want
+            let text = a.ed.text()
+            a.page = set_page(text, g.page_text_w, 17.0 * a.zoom, mut meter) { ask, mut widths => let _ = r.with_window(ui.app.MAIN) { w => for key in ask { let q = meter_ask(key); widths.push(w.measure_text(q.2, q.0, q.1, "")) } } }
+            a.follow_page()
+            r.invalidate(ui.app.MAIN)
+        }
+    }
+    save(mut a, dir, mut disk)
+    if a.unsaved() && !trial {
+        // The usual place refused. The words go where settings go, rather than nowhere.
+        let rescue = "${folder(2)}/calm-notes/rescued"
+        let _ = (try std.sys.Fs.make_dir_all(rescue)).ok()
+        a.settle_open()
+        let _ = (try std.sys.Fs.write_atomic(fresh_path(rescue), a.whole_text())).ok()
+    }
+    0
+} }
+
+priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let name = if a.ed.is_empty() { "Calm Notes" } else { let t = title_of(a.ed.lines); if t.len() > 0 { t } else { "Calm Notes" } }
+    sh.window_with(ui.app.MAIN, name, ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: if a.film.on { 1280.0 } else { 1060.0 }, h: 720.0 }, min: .Some(ui.Size { w: 380.0, h: 320.0 }) }
+        theme: if a.theme is .Paper { .Light } else { .Dark }
+    })
+    sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
+    // A new name starts the time again: at every key, and at every change of the text.
+    if a.focused && a.blinks < REST { sh.every("blink-${a.beat}", std.time.millis(560), .Blink) }
+    if a.unsaved() { sh.every("save-${a.ed.rev}", std.time.millis(900), .Autosave) }
+    if a.toast_on { sh.every("toast-${a.beat}", std.time.millis(1900), .ToastOver) }
+}
+
+/// Lines of `name|milliseconds|keys`; keys as in play_keys.
+priv fn read_script(path: str) -> Vec<Shot> needs { std.sys.Fs } {
+    let out: Vec<Shot> = []
+    for l in split_lines(std.sys.Fs.read_text(path) ?? "") {
+        let p = l.split("|")
+        if p.len() >= 3 { out.push(Shot { name: p[0].clone(), wait: std.num.parse_u64(p[1]) ?? 600, keys: std.text.join(p.slice(2, p.len()), "|") }) }
+    }
+    out
+}
+
+priv fn number(s: str) -> f32 { (std.num.parse_i64(s) ?? 0).to_f32() }
+/// Like play_keys, but the last key stays down until it is released.
+pub fn play_keys_held(mut a: App, s: str) { play(mut a, s, false) }
+
+/// Keys as text, with <esc>, <cr>, <bs>, <up>, <down>, <size W H> and <c-x> for chords.
+pub fn play_keys(mut a: App, s: str) { play(mut a, s, true) }
+priv fn play(mut a: App, s: str, lift: bool) {
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '<' {
+            if (try s.find_from(">", i)).ok() is .Some(end) {
+                let w = s[i + 1..end].clone()
+                i = end + 1
+                if w.starts_with("size ") {
+                    let n = w.split(" ")
+                    a.update(.Size { w: (std.num.parse_u64(n[1]) ?? 900).to_f32(), h: (std.num.parse_u64(n[2]) ?? 600).to_f32(), focused: true })
+                    continue
+                }
+                let q = w.split(" ")
+                if q.len() >= 3 && (q[0] == "down" || q[0] == "double" || q[0] == "to") {
+                    let (x, y) = (number(q[1]), number(q[2]))
+                    a.update(if q[0] == "to" { .Move { x, y } } else { .Down { x, y, clicks: if q[0] == "double" { 2 } else { 1 } } })
+                    continue
+                }
+                if w == "up-button" { a.update(.Lift); continue }
+                if q.len() >= 4 && q[0] == "drop" { a.out.push(.Bring { files: q[1].clone(), x: number(q[2]), y: number(q[3]) }); continue }
+                let k = if w == "esc" { Key { ch: K_ESC } } else if w == "cr" { Key { ch: K_ENTER } } else if w == "bs" { Key { ch: K_BS } } else if w == "up" { Key { ch: K_UP } } else if w == "down" { Key { ch: K_DOWN } }
+                    else if w.starts_with("c-") { Key { ch: char_at(w, 2), ctrl: true } } else { Key { ch: 0 } }
+                a.update(.Key { k, shift: false, alt: false })
+                if lift { a.update(.Released) }
+                continue
+            }
+        }
+        let n = next_at(s, i)
+        a.update(.Typed(s[i..n].clone()))
+        if lift { a.update(.Released) }
+        i = n
+    }
+}

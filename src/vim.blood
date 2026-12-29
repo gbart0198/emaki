@@ -1,0 +1,954 @@
+/// The editor: lines, a cursor and Vim's keys. Pure: a key goes in, the text changes. Nothing here knows about windows.
+namespace calm
+
+@derive(Copy, Eq) pub struct Key { pub ch: u32, pub ctrl: bool = false }
+
+pub const K_BS: u32 = 8
+pub const K_TAB: u32 = 9
+pub const K_ENTER: u32 = 13
+pub const K_ESC: u32 = 27
+pub const K_DEL: u32 = 127
+pub const K_LEFT: u32 = 0xF700
+pub const K_RIGHT: u32 = 0xF701
+pub const K_UP: u32 = 0xF702
+pub const K_DOWN: u32 = 0xF703
+pub const K_HOME: u32 = 0xF704
+pub const K_END: u32 = 0xF705
+pub const K_PGUP: u32 = 0xF706
+pub const K_PGDN: u32 = 0xF707
+
+@derive(Copy, Eq) pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
+pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
+
+@derive(Copy, Eq) pub enum Mode { Normal, Insert, Visual, VisualLine }
+
+/// What the editor wants from the app after a key.
+@derive(Copy, Eq) pub enum Ask { None, Commands, Search, SearchBack, Center, Top, Bottom, SaveQuit }
+
+/// A stretch of text: up to but not including `b`; whole lines when `line`.
+@derive(Copy, Eq) pub struct Stretch { pub a: Pos, pub b: Pos, pub line: bool = false }
+
+/// Where a motion goes, and what an operator takes with it.
+@derive(Copy) priv struct Move { to: Pos, line: bool = false, incl: bool = false, word: bool = false }
+
+priv struct Snap { lines: Vec<str>, cur: Pos }
+
+pub struct Editor {
+    pub lines: Vec<str>
+    pub cur: Pos = Pos {}
+    pub anchor: Pos = Pos {}
+    pub mode: Mode = .Normal
+    /// Goes up with every change to the text.
+    pub rev: u64 = 0
+    pub ask: Ask = .None
+    /// The cell up and down try to stay on.
+    priv goal: Option<i64> = .None
+    pub count: u64 = 0
+    /// The operator waiting for a motion: 'd', 'c', 'y', '<', '>', and 'u', 'U', '~' for gu, gU, g~.
+    pub op: u32 = 0
+    priv op_count: u64 = 0
+    /// The first key of a two-key command.
+    pub pend: u32 = 0
+    pub reg: str = ""
+    pub reg_line: bool = false
+    /// Goes up when something was copied.
+    pub yanks: u64 = 0
+    priv undo: Vec<Snap> = []
+    priv redo: Vec<Snap> = []
+    priv marked: bool = false
+    priv find: Key = Key { ch: 0 }
+    priv find_ch: u32 = 0
+    priv rec: Vec<Key> = []
+    priv rec_rev: u64 = 0
+    priv dot: Vec<Key> = []
+    priv playing: bool = false
+    priv no_dot: bool = false
+    pub query: str = ""
+    pub back: bool = false
+    pub cols: u64 = 72
+    /// Lines in half a page.
+    pub half: u64 = 12
+    pub boxes: Vec<LineBox> = []
+    priv boxed_rev: u64 = 0xffff_ffff_ffff
+    priv boxed_cols: u64 = 0
+}
+
+pub fn Editor.of(text: str) -> Editor {
+    let e = Editor { lines: split_lines(text) }
+    e.lay()
+    e
+}
+
+pub fn Editor.text(e: Editor) -> str { std.text.join(e.lines, "\n") }
+pub fn Editor.end(e: Editor) -> Pos { Pos { line: e.lines.len() - 1, col: e.lines[e.lines.len() - 1].len() } }
+pub fn Editor.is_empty(e: Editor) -> bool { e.lines.len() == 1 && e.lines[0].len() == 0 }
+
+/// Rows and kinds again, if the text or the width changed.
+pub fn Editor.lay(mut e: Editor) {
+    if e.boxed_rev == e.rev && e.boxed_cols == e.cols { return }
+    e.boxes = boxes_of(e.lines, e.cols)
+    e.boxed_rev = e.rev
+    e.boxed_cols = e.cols
+}
+
+pub fn Editor.idle(e: Editor) -> bool { e.mode is .Normal && e.op == 0 && e.pend == 0 && e.count == 0 }
+
+/// One key.
+pub fn Editor.key(mut e: Editor, k: Key) {
+    if e.idle() {
+        e.marked = false
+        if !e.playing { e.rec.clear(); e.rec_rev = e.rev; e.no_dot = false }
+    }
+    if !e.playing { e.rec.push(k) }
+    if e.mode is .Insert { e.insert_key(k) } else { e.command(k) }
+    e.settle()
+    if !e.playing && e.idle() && e.rev != e.rec_rev && !e.no_dot { e.dot = std.mem.replace(mut e.rec, []) }
+}
+
+pub fn Editor.keys(mut e: Editor, s: str) { for c in s.chars() { e.key(Key { ch: if c == '\n' { K_ENTER } else { c } }) } }
+
+/// Keeps the cursor on the text.
+pub fn Editor.settle(mut e: Editor) {
+    if e.lines.len() == 0 { e.lines.push("") }
+    e.cur = e.clamp(e.cur)
+    e.anchor = e.clamp(e.anchor)
+    if e.mode is .Normal && e.cur.col > 0 && e.cur.col >= e.lines[e.cur.line].len() {
+        e.cur.col = prev_at(e.lines[e.cur.line], e.lines[e.cur.line].len())
+    }
+    e.lay()
+}
+
+pub fn Editor.clamp(e: Editor, p: Pos) -> Pos {
+    let line = min(p.line, e.lines.len() - 1)
+    Pos { line, col: e.lines[line].floor_char_boundary(min(p.col, e.lines[line].len())) }
+}
+
+// Changing text
+
+/// Before a change: remembers the text once per command, for undo.
+priv fn Editor.touch(mut e: Editor) {
+    e.rev += 1
+    if e.marked { return }
+    e.marked = true
+    e.undo.push(Snap { lines: e.lines.clone(), cur: e.cur })
+    if e.undo.len() > 300 { e.undo.drop_front(1) }
+    e.redo.clear()
+}
+
+priv fn Editor.swap_with(mut e: Editor, move s: Snap) -> Snap {
+    let was = Snap { lines: std.mem.replace(mut e.lines, s.lines), cur: e.cur }
+    e.cur = s.cur
+    e.rev += 1
+    was
+}
+pub fn Editor.undo_one(mut e: Editor) {
+    if (try e.undo.pop()).ok() is .Some(s) { let was = e.swap_with(s); e.redo.push(was) }
+    e.settle()
+}
+pub fn Editor.redo_one(mut e: Editor) {
+    if (try e.redo.pop()).ok() is .Some(s) { let was = e.swap_with(s); e.undo.push(was) }
+    e.settle()
+}
+
+/// Lines `from..to` make way for `new`.
+priv fn Editor.set_lines(mut e: Editor, from: u64, to: u64, move new: Vec<str>) {
+    let old = std.mem.replace(mut e.lines, [])
+    let out: Vec<str> = Vec.with_capacity(old.len() + new.len())
+    let i: u64 = 0
+    for l in move old {
+        if i == from { for n in new { out.push(n.clone()) } }
+        if i < from || i >= to { out.push(l) }
+        i += 1
+    }
+    if from >= i { for n in new { out.push(n.clone()) } }
+    if out.len() == 0 { out.push("") }
+    e.lines = out
+}
+
+pub fn Editor.get(e: Editor, r: Stretch) -> str {
+    if r.line { return std.text.join(e.lines.slice(r.a.line, r.b.line + 1), "\n") }
+    if r.a.line == r.b.line { return e.lines[r.a.line][r.a.col..max(r.a.col, r.b.col)].clone() }
+    let out: str = e.lines[r.a.line][r.a.col..e.lines[r.a.line].len()].clone()
+    for i in r.a.line + 1..r.b.line { out.push("\n"); out.push(e.lines[i]) }
+    out.push("\n")
+    out.push(e.lines[r.b.line][0..r.b.col])
+    out
+}
+
+/// Takes a stretch out and puts the cursor where it was.
+priv fn Editor.cut(mut e: Editor, r: Stretch) {
+    e.touch()
+    if r.line {
+        e.set_lines(r.a.line, r.b.line + 1, [])
+        let line = min(r.a.line, e.lines.len() - 1)
+        e.cur = Pos { line, col: indent_of(e.lines[line]) }
+        return
+    }
+    let joined = "${e.lines[r.a.line][0..r.a.col]}${e.lines[r.b.line][r.b.col..e.lines[r.b.line].len()]}"
+    e.set_lines(r.a.line, r.b.line + 1, [joined])
+    e.cur = r.a
+}
+
+/// Puts text in at `p` and says where it ends.
+priv fn Editor.put_text(mut e: Editor, p: Pos, s: str) -> Pos {
+    e.touch()
+    let parts = split_lines(s)
+    let line = e.lines[p.line].clone()
+    let n = parts.len()
+    let end = Pos { line: p.line + n - 1, col: parts[n - 1].len() + (if n == 1 { p.col } else { 0 }) }
+    parts[0] = "${line[0..p.col]}${parts[0]}"
+    parts[n - 1] = "${parts[n - 1]}${line[p.col..line.len()]}"
+    e.set_lines(p.line, p.line + 1, parts)
+    end
+}
+
+/// Text at the cursor, as if typed: what is selected makes way.
+pub fn Editor.type_text(mut e: Editor, s: str) {
+    if e.selection() is .Some(r) { e.touch(); e.cut(r); if r.line { e.set_lines(e.cur.line, e.cur.line, [""]); e.cur.col = 0 } }
+    e.mode = .Insert
+    e.goal = .None
+    e.cur = e.put_text(e.cur, s)
+    e.settle()
+}
+
+/// Something copied elsewhere becomes what `p` puts down.
+pub fn Editor.take_clip(mut e: Editor, s: str) {
+    if s.len() == 0 { return }
+    e.reg_line = s.ends_with("\n") && s.len() > 1
+    e.reg = if e.reg_line { s[0..s.len() - 1].clone() } else { s.clone() }
+}
+/// What was copied, for other programs.
+pub fn Editor.clip(e: Editor) -> str { if e.reg_line { "${e.reg}\n" } else { e.reg.clone() } }
+
+priv fn Editor.keep(mut e: Editor, r: Stretch) {
+    e.reg = e.get(r)
+    e.reg_line = r.line
+    e.yanks += 1
+}
+
+/// What is selected, if anything.
+pub fn Editor.selection(e: Editor) -> Option<Stretch> {
+    let (a, b) = if e.cur.before(e.anchor) { (e.cur, e.anchor) } else { (e.anchor, e.cur) }
+    match e.mode {
+        .Visual => {
+            let end = next_at(e.lines[b.line], b.col)
+            .Some(Stretch { a, b: Pos { line: b.line, col: end } })
+        }
+        .VisualLine => .Some(Stretch { a, b, line: true })
+        _ => .None
+    }
+}
+
+// Insert mode
+
+priv fn Editor.insert_key(mut e: Editor, k: Key) {
+    if !(k.ch == K_UP || k.ch == K_DOWN) { e.goal = .None }
+    let line = e.lines[e.cur.line].clone()
+    let at = e.cur
+    if k.ctrl {
+        if k.ch == 'w' || k.ch == K_BS {
+            if at.col == 0 { e.insert_key(Key { ch: K_BS }); return }
+            let a = e.word_back(at, false)
+            e.cut(Stretch { a: if a.line < at.line { Pos { line: at.line, col: 0 } } else { a }, b: at })
+        } else if k.ch == 'u' { e.cut(Stretch { a: Pos { line: at.line, col: 0 }, b: at }) }
+        else if k.ch == 'c' || k.ch == '[' { e.insert_key(Key { ch: K_ESC }) }
+        else if k.ch == K_LEFT { e.cur = e.word_back(at, false) }
+        else if k.ch == K_RIGHT { e.cur = e.word_next(at, false) }
+        else if k.ch == K_HOME { e.cur = Pos {} }
+        else if k.ch == K_END { e.cur = Pos { line: e.lines.len() - 1, col: e.lines[e.lines.len() - 1].len() } }
+        return
+    }
+    if k.ch == K_ESC {
+        e.mode = .Normal
+        e.cur.col = prev_at(line, at.col)
+    } else if k.ch == K_ENTER { e.new_line() }
+    else if k.ch == K_BS {
+        if at.col > 0 {
+            // Spaces before a list marker go two at a time, as Tab put them there.
+            let step = if at.col >= 2 && at.col <= indent_of(line) { 2 } else { at.col - prev_at(line, at.col) }
+            e.cut(Stretch { a: Pos { line: at.line, col: at.col - step }, b: at })
+        } else if at.line > 0 {
+            e.cut(Stretch { a: Pos { line: at.line - 1, col: e.lines[at.line - 1].len() }, b: at })
+        }
+    } else if k.ch == K_DEL {
+        if at.col < line.len() { e.cut(Stretch { a: at, b: Pos { line: at.line, col: next_at(line, at.col) } }) }
+        else if at.line + 1 < e.lines.len() { e.cut(Stretch { a: at, b: Pos { line: at.line + 1, col: 0 } }) }
+    } else if k.ch == K_TAB {
+        if kind_of(line, false) is .List { let _ = e.put_text(Pos { line: at.line, col: 0 }, "  "); e.cur.col = at.col + 2 }
+        else { e.cur = e.put_text(at, "  ") }
+    } else if k.ch == K_LEFT {
+        if at.col > 0 { e.cur.col = prev_at(line, at.col) } else if at.line > 0 { e.cur = Pos { line: at.line - 1, col: e.lines[at.line - 1].len() } }
+    } else if k.ch == K_RIGHT {
+        if at.col < line.len() { e.cur.col = next_at(line, at.col) } else if at.line + 1 < e.lines.len() { e.cur = Pos { line: at.line + 1, col: 0 } }
+    } else if k.ch == K_UP { e.rows(1, false) }
+    else if k.ch == K_DOWN { e.rows(1, true) }
+    else if k.ch == K_PGUP { e.rows(e.half * 2, false) }
+    else if k.ch == K_PGDN { e.rows(e.half * 2, true) }
+    else if k.ch == K_HOME { e.cur.col = 0 }
+    else if k.ch == K_END { e.cur.col = line.len() }
+    else if k.ch >= 32 && k.ch < 0xF700 || k.ch > 0xF8FF { e.cur = e.put_text(at, char_str(k.ch)) }
+}
+
+/// Enter: a list goes on by itself, and an empty item ends it.
+priv fn Editor.new_line(mut e: Editor) {
+    // What was written before this line can be undone on its own.
+    e.marked = false
+    let at = e.cur
+    let line = e.lines[at.line].clone()
+    let n = marker_len(line)
+    let listed = n > 0 && at.col >= n && (e.boxes[min(at.line, e.boxes.len() - 1)].kind is .List | .Quote)
+    if !listed { e.cur = e.put_text(at, "\n"); return }
+    if line.trim().len() <= line[0..n].trim().len() {
+        e.touch()
+        e.lines[at.line] = ""
+        e.cur.col = 0
+        return
+    }
+    let i = indent_of(line)
+    let c = line.byte(i)
+    let mark: str = if c >= '0' && c <= '9' {
+        let j = i
+        while line.byte(j) >= '0' && line.byte(j) <= '9' { j += 1 }
+        "${line[0..i]}${(std.num.parse_u64(line[i..j]) ?? 0) + 1}${line[j..n]}"
+    } else if n == i + 6 { "${line[0..i + 2]}[ ] " } else { line[0..n] }
+    e.cur = e.put_text(at, "\n$mark")
+}
+
+// Finding places
+
+priv fn Editor.class(e: Editor, p: Pos, big: bool) -> u8 { class_of(char_at(e.lines[p.line], p.col), big) }
+
+priv fn Editor.forth(e: Editor, p: Pos) -> Option<Pos> {
+    let n = next_at(e.lines[p.line], p.col)
+    if n < e.lines[p.line].len() { return .Some(Pos { line: p.line, col: n }) }
+    if p.line + 1 < e.lines.len() { .Some(Pos { line: p.line + 1, col: 0 }) } else { .None }
+}
+priv fn Editor.backwards(e: Editor, p: Pos) -> Option<Pos> {
+    if p.col > 0 { return .Some(Pos { line: p.line, col: prev_at(e.lines[p.line], p.col) }) }
+    if p.line == 0 { return .None }
+    let l = p.line - 1
+    .Some(Pos { line: l, col: prev_at(e.lines[l], e.lines[l].len()) })
+}
+priv fn Editor.last(e: Editor) -> Pos { Pos { line: e.lines.len() - 1, col: e.lines[e.lines.len() - 1].len() } }
+
+priv fn Editor.word_next(e: Editor, p: Pos, big: bool) -> Pos {
+    let q = p
+    let c = e.class(q, big)
+    if c != 0 {
+        while true {
+            let .Some(n) = e.forth(q) else { return e.last() }
+            let crossed = n.line != q.line
+            q = n
+            if crossed || e.class(q, big) != c { break }
+        }
+    }
+    while true {
+        if q != p && (e.lines[q.line].len() == 0 || e.class(q, big) != 0) { return q }
+        let .Some(n) = e.forth(q) else { return e.last() }
+        q = n
+    }
+    q
+}
+/// The last character of the run `p` is in.
+priv fn Editor.run_end(e: Editor, p: Pos, big: bool) -> Pos {
+    let q = p
+    while e.forth(q) is .Some(n) {
+        if n.line != q.line || e.class(n, big) != e.class(p, big) { break }
+        q = n
+    }
+    q
+}
+priv fn Editor.word_end(e: Editor, p: Pos, big: bool) -> Pos {
+    let .Some(q) = e.forth(p) else { return p }
+    while e.class(q, big) == 0 {
+        let .Some(n) = e.forth(q) else { return q }
+        q = n
+    }
+    e.run_end(q, big)
+}
+priv fn Editor.word_back(e: Editor, p: Pos, big: bool) -> Pos {
+    let .Some(q) = e.backwards(p) else { return p }
+    while e.class(q, big) == 0 && e.lines[q.line].len() > 0 {
+        let .Some(n) = e.backwards(q) else { return q }
+        q = n
+    }
+    while e.backwards(q) is .Some(n) {
+        if n.line != q.line || e.class(n, big) != e.class(q, big) { break }
+        q = n
+    }
+    q
+}
+
+/// The next or the last blank line.
+priv fn Editor.paragraph(e: Editor, from: u64, down: bool) -> Pos {
+    let l = from
+    let n = e.lines.len()
+    if down {
+        while l + 1 < n && is_blank(e.lines[l]) { l += 1 }
+        while l < n && !is_blank(e.lines[l]) { l += 1 }
+        if l >= n { e.last() } else { Pos { line: l } }
+    } else {
+        while l > 0 && is_blank(e.lines[l]) { l -= 1 }
+        while l > 0 && !is_blank(e.lines[l]) { l -= 1 }
+        Pos { line: l }
+    }
+}
+
+priv fn Editor.find_on_line(e: Editor, kind: u32, c: u32, n: u64, again: bool) -> Option<Move> {
+    let s = e.lines[e.cur.line]
+    let left = n
+    let at = e.cur.col
+    let ahead = kind == 'f' || kind == 't'
+    // A `t` that is repeated steps over the one it stands before.
+    let skip = again && (kind == 't' || kind == 'T')
+    if skip { at = if ahead { next_at(s, at) } else { prev_at(s, at) }; if char_at(s, at) != c || at == e.cur.col { at = e.cur.col } }
+    while left > 0 {
+        if ahead {
+            at = next_at(s, at)
+            if at >= s.len() { return .None }
+        } else {
+            if at == 0 { return .None }
+            at = prev_at(s, at)
+        }
+        if char_at(s, at) == c { left -= 1 }
+    }
+    let col = if kind == 't' { prev_at(s, at) } else if kind == 'T' { next_at(s, at) } else { at }
+    .Some(Move { to: Pos { line: e.cur.line, col }, incl: ahead })
+}
+
+priv fn pair_of(c: u32) -> (u32, bool) {
+    if c == '(' { (')', true) } else if c == '[' { (']', true) } else if c == '{' { ('}', true) } else if c == '<' { ('>', true) }
+    else if c == ')' { ('(', false) } else if c == ']' { ('[', false) } else if c == '}' { ('{', false) } else if c == '>' { ('<', false) }
+    else { (0, true) }
+}
+
+/// The partner of the bracket at `p`.
+priv fn Editor.partner(e: Editor, p: Pos) -> Option<Pos> {
+    let c = char_at(e.lines[p.line], p.col)
+    let (want, ahead) = pair_of(c)
+    if want == 0 { return .None }
+    let depth: u64 = 0
+    let q = p
+    while true {
+        let here = char_at(e.lines[q.line], q.col)
+        if here == c { depth += 1 } else if here == want { depth -= 1; if depth == 0 { return .Some(q) } }
+        let step = if ahead { e.forth(q) } else { e.backwards(q) }
+        let .Some(n) = step else { return .None }
+        q = n
+    }
+    .None
+}
+
+/// Every place in a line where the search text is. Small letters find big ones too.
+pub fn hits_in(line: str, query: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if query.len() == 0 || query.len() > line.len() { return out }
+    let exact = false
+    for i in 0..query.len() { if query.byte(i) >= 'A' && query.byte(i) <= 'Z' { exact = true } }
+    let i: u64 = 0
+    while i + query.len() <= line.len() {
+        let same = true
+        for j in 0..query.len() {
+            let c = line.byte(i + j)
+            let low = if !exact && c >= 'A' && c <= 'Z' { c + 32 } else { c }
+            if low != query.byte(j) { same = false; break }
+        }
+        if same && line.is_char_boundary(i) { out.push(i); i += query.len() } else { i += 1 }
+    }
+    out
+}
+
+pub fn Editor.search(e: Editor, from: Pos, back: bool) -> Option<Pos> {
+    let n = e.lines.len()
+    for d in 0..n + 1 {
+        let l = if back { (from.line + n - d % n) % n } else { (from.line + d) % n }
+        let hits = hits_in(e.lines[l], e.query)
+        let best: Option<u64> = .None
+        for h in hits {
+            if back { if d > 0 || h < from.col { best = .Some(h) } }
+            else if best is .None && (d > 0 || h > from.col) { best = .Some(h) }
+        }
+        if best is .Some(col) { return .Some(Pos { line: l, col }) }
+    }
+    .None
+}
+
+pub fn Editor.find_next(mut e: Editor, again: bool) {
+    let back = if again { e.back } else { !e.back }
+    if e.search(e.cur, back) is .Some(p) { e.cur = p }
+}
+
+/// Up or down by rows on the screen.
+priv fn Editor.rows(mut e: Editor, n: u64, down: bool) {
+    e.lay()
+    let l = e.cur.line
+    let r = row_at(e.boxes[l].rows, e.cur.col)
+    let x = e.goal ?? cell_at(e.lines[l], e.boxes[l].rows[r], e.cur.col)
+    for _ in 0..n {
+        if down {
+            if r + 1 < e.boxes[l].rows.len() { r += 1 } else if l + 1 < e.lines.len() { l += 1; r = 0 }
+        } else if r > 0 { r -= 1 } else if l > 0 { l -= 1; r = e.boxes[l].rows.len() - 1 }
+    }
+    e.cur = Pos { line: l, col: byte_at(e.lines[l], e.boxes[l].rows[r], x) }
+    e.goal = .Some(x)
+}
+
+/// Up or down by whole lines.
+priv fn Editor.line_to(e: Editor, line: u64) -> Pos {
+    let x = e.goal ?? width(e.lines[e.cur.line][0..e.cur.col]).to_i64()
+    let l = min(line, e.lines.len() - 1)
+    Pos { line: l, col: byte_at(e.lines[l], Row { from: 0, to: e.lines[l].len() }, x) }
+}
+
+// Normal and visual mode
+
+priv fn Editor.motion(mut e: Editor, k: Key, n: u64, counted: bool) -> Option<Move> {
+    let c = k.ch
+    let p = e.cur
+    let len = e.lines[p.line].len()
+    let to = p
+    if k.ctrl { return .None }
+    if c == 'h' || c == K_LEFT || c == K_BS { for _ in 0..n { to.col = prev_at(e.lines[p.line], to.col) }; return .Some(Move { to }) }
+    if c == 'l' || c == K_RIGHT || c == ' ' { for _ in 0..n { to.col = next_at(e.lines[p.line], to.col) }; return .Some(Move { to }) }
+    if c == 'j' || c == K_DOWN { return .Some(Move { to: e.line_to(p.line + n), line: true }) }
+    if c == 'k' || c == K_UP { return .Some(Move { to: e.line_to(less(p.line, n)), line: true }) }
+    if c == '+' || c == K_ENTER { let l = min(p.line + n, e.lines.len() - 1); return .Some(Move { to: Pos { line: l, col: indent_of(e.lines[l]) }, line: true }) }
+    if c == '0' || c == K_HOME { return .Some(Move { to: Pos { line: p.line } }) }
+    if c == '^' || c == '_' { return .Some(Move { to: Pos { line: p.line, col: indent_of(e.lines[p.line]) } }) }
+    if c == '$' || c == K_END { let l = min(p.line + n - 1, e.lines.len() - 1); return .Some(Move { to: Pos { line: l, col: e.lines[l].len() } }) }
+    if c == 'G' { let l = if counted { min(less(n, 1), e.lines.len() - 1) } else { e.lines.len() - 1 }; return .Some(Move { to: Pos { line: l, col: indent_of(e.lines[l]) }, line: true }) }
+    if c == 'w' || c == 'W' {
+        let big = c == 'W'
+        if e.op == 'c' && e.class(p, big) != 0 {
+            for _ in 1..n { to = e.word_next(to, big) }
+            return .Some(Move { to: e.run_end(to, big), incl: true })
+        }
+        for _ in 0..n { to = e.word_next(to, big) }
+        return .Some(Move { to, word: true })
+    }
+    if c == 'e' || c == 'E' { for _ in 0..n { to = e.word_end(to, c == 'E') }; return .Some(Move { to, incl: true }) }
+    if c == 'b' || c == 'B' { for _ in 0..n { to = e.word_back(to, c == 'B') }; return .Some(Move { to }) }
+    if c == '}' || c == '{' { for _ in 0..n { to = e.paragraph(to.line, c == '}') }; return .Some(Move { to }) }
+    if c == ';' || c == ',' {
+        let f = e.find.ch
+        if f == 0 { return .None }
+        let kind: u32 = if c == ';' { f } else if f >= 'a' { f - 32 } else { f + 32 }
+        return e.find_on_line(kind, e.find_ch, n, true)
+    }
+    if c == '%' {
+        let col = p.col
+        while col < len { if pair_of(char_at(e.lines[p.line], col)).0 != 0 { break }; col = next_at(e.lines[p.line], col) }
+        if col >= len { return .None }
+        if e.partner(Pos { line: p.line, col }) is .Some(q) { return .Some(Move { to: q, incl: true }) }
+        return .None
+    }
+    if c == 'n' || c == 'N' {
+        for _ in 0..n { if e.search(to, if c == 'n' { e.back } else { !e.back }) is .Some(q) { to = q } }
+        return .Some(Move { to })
+    }
+    if c == '*' || c == '#' {
+        if e.class(p, false) != 1 { return .None }
+        let end = next_at(e.lines[p.line], e.run_end(p, false).col)
+        let start = p.col
+        while start > 0 && class_of(char_at(e.lines[p.line], prev_at(e.lines[p.line], start)), false) == 1 { start = prev_at(e.lines[p.line], start) }
+        e.query = e.lines[p.line][start..end].clone()
+        e.back = c == '#'
+        if e.search(Pos { line: p.line, col: start }, e.back) is .Some(q) { return .Some(Move { to: q }) }
+        return .None
+    }
+    .None
+}
+
+/// Text objects: what `i` or `a` with this key means here.
+priv fn Editor.object(e: Editor, around: bool, c: u32) -> Option<Stretch> {
+    let p = e.cur
+    let s = e.lines[p.line]
+    if c == 'w' || c == 'W' {
+        let big = c == 'W'
+        if s.len() == 0 { return .None }
+        let k = class_of(char_at(s, p.col), big)
+        let a = p.col
+        while a > 0 && class_of(char_at(s, prev_at(s, a)), big) == k { a = prev_at(s, a) }
+        let b = p.col
+        while b < s.len() && class_of(char_at(s, b), big) == k { b = next_at(s, b) }
+        if around {
+            let was = b
+            if k != 0 { while b < s.len() && class_of(char_at(s, b), big) == 0 { b = next_at(s, b) } }
+            else if b < s.len() { let k2 = class_of(char_at(s, b), big); while b < s.len() && class_of(char_at(s, b), big) == k2 { b = next_at(s, b) } }
+            if b == was { while a > 0 && class_of(char_at(s, prev_at(s, a)), big) == 0 { a = prev_at(s, a) } }
+        }
+        return .Some(Stretch { a: Pos { line: p.line, col: a }, b: Pos { line: p.line, col: b } })
+    }
+    if c == 'p' {
+        let blank = is_blank(s)
+        let a = p.line
+        let b = p.line
+        while a > 0 && is_blank(e.lines[a - 1]) == blank { a -= 1 }
+        while b + 1 < e.lines.len() && is_blank(e.lines[b + 1]) == blank { b += 1 }
+        if around { while b + 1 < e.lines.len() && is_blank(e.lines[b + 1]) != blank { b += 1 } }
+        return .Some(Stretch { a: Pos { line: a }, b: Pos { line: b, col: e.lines[b].len() }, line: true })
+    }
+    if c == '"' || c == '\'' || c == '`' || c == '*' || c == '_' {
+        // The pair the cursor is in, or the next one on the line.
+        let open: Option<u64> = .None
+        let i: u64 = 0
+        while i < s.len() {
+            if char_at(s, i) == c {
+                if open is .Some(o) {
+                    if i >= p.col && i > o + 1 {
+                        return .Some(if around { Stretch { a: Pos { line: p.line, col: o }, b: Pos { line: p.line, col: i + 1 } } }
+                            else { Stretch { a: Pos { line: p.line, col: o + 1 }, b: Pos { line: p.line, col: i } } })
+                    }
+                    open = if i == o + 1 { .Some(i) } else { .None }
+                } else { open = .Some(i) }
+            }
+            i = next_at(s, i)
+        }
+        return .None
+    }
+    let open: u32 = if c == '(' || c == ')' || c == 'b' { '(' } else if c == '[' || c == ']' { '[' } else if c == '{' || c == '}' || c == 'B' { '{' } else if c == '<' || c == '>' { '<' } else { 0 }
+    if open == 0 { return .None }
+    let (shut, _) = pair_of(open)
+    let q = p
+    let depth: u64 = 0
+    while true {
+        let h = char_at(e.lines[q.line], q.col)
+        if h == open { if depth == 0 { break }; depth -= 1 } else if h == shut && q != p { depth += 1 }
+        let .Some(n) = e.backwards(q) else { return .None }
+        q = n
+    }
+    let .Some(end) = e.partner(q) else { return .None }
+    .Some(if around { Stretch { a: q, b: Pos { line: end.line, col: end.col + 1 } } } else { Stretch { a: Pos { line: q.line, col: q.col + 1 }, b: end } })
+}
+
+/// Does what operator `op` does with a stretch.
+priv fn Editor.apply(mut e: Editor, op: u32, r: Stretch) {
+    e.goal = .None
+    if op == 'y' {
+        e.keep(r)
+        e.cur = if r.line { Pos { line: r.a.line, col: min(e.cur.col, e.lines[r.a.line].len()) } } else { r.a }
+        e.no_dot = true
+    } else if op == 'd' { if r.line || r.a != r.b { e.keep(r); e.cut(r) } }
+    else if op == 'c' {
+        if r.line || r.a != r.b { e.keep(r) }
+        if r.line { e.touch(); e.set_lines(r.a.line, r.b.line + 1, [""]); e.cur = Pos { line: r.a.line } } else if r.a != r.b { e.cut(r) } else { e.cur = r.a }
+        e.mode = .Insert
+    } else if op == '>' || op == '<' {
+        e.touch()
+        for l in r.a.line..r.b.line + 1 {
+            if op == '>' { if !is_blank(e.lines[l]) { e.lines[l] = "  ${e.lines[l]}" } }
+            else { let i = min(2, indent_of(e.lines[l])); e.lines[l] = e.lines[l][i..e.lines[l].len()].clone() }
+        }
+        e.cur = Pos { line: r.a.line, col: indent_of(e.lines[r.a.line]) }
+    } else {
+        let end = if r.line { Pos { line: r.b.line, col: e.lines[r.b.line].len() } } else { r.b }
+        let start = if r.line { Pos { line: r.a.line } } else { r.a }
+        let part = Stretch { a: start, b: end }
+        let out = ""
+        for c in e.get(part).chars() {
+            let low = std.text.lower_char(c)
+            let up = std.text.upper_char(c)
+            std.text.push_char(mut out, if op == 'u' { low } else if op == 'U' { up } else if c == low { up } else { low })
+        }
+        e.cut(part)
+        let _ = e.put_text(start, out)
+        e.cur = r.a
+    }
+}
+
+/// An operator with a motion: from the cursor to where it goes.
+priv fn Editor.reach(e: Editor, m: Move) -> Stretch {
+    let (a, b) = if m.to.before(e.cur) { (m.to, e.cur) } else { (e.cur, m.to) }
+    if m.line { return Stretch { a, b, line: true } }
+    if m.incl { return Stretch { a, b: Pos { line: b.line, col: next_at(e.lines[b.line], b.col) } } }
+    if b.line > a.line && b.col <= indent_of(e.lines[b.line]) && b != e.last() {
+        let end = Pos { line: b.line - 1, col: e.lines[b.line - 1].len() }
+        if !m.word && a.col <= indent_of(e.lines[a.line]) { return Stretch { a, b: end, line: true } }
+        return Stretch { a, b: end }
+    }
+    Stretch { a, b }
+}
+
+priv fn Editor.clear_pending(mut e: Editor) { e.op = 0; e.op_count = 0; e.count = 0; e.pend = 0 }
+
+priv fn Editor.go(mut e: Editor, m: Move, vertical: bool) {
+    if e.op != 0 {
+        let r = e.reach(m)
+        let op = e.op
+        e.clear_pending()
+        e.apply(op, r)
+        return
+    }
+    e.clear_pending()
+    if vertical { if e.goal is .None { e.goal = .Some(width(e.lines[e.cur.line][0..e.cur.col]).to_i64()) } } else { e.goal = .None }
+    e.cur = m.to
+    if e.mode is .Visual | .VisualLine { if e.cur.col > 0 && e.cur.col >= e.lines[e.cur.line].len() { e.cur.col = prev_at(e.lines[e.cur.line], e.lines[e.cur.line].len()) } }
+}
+
+priv fn Editor.paste(mut e: Editor, n: u64, before: bool) {
+    if e.reg.len() == 0 && !e.reg_line { return }
+    let s = e.reg.clone()
+    if e.reg_line {
+        e.touch()
+        let new: Vec<str> = []
+        for _ in 0..n { for l in split_lines(s) { new.push(l.clone()) } }
+        let at = if before { e.cur.line } else { e.cur.line + 1 }
+        e.set_lines(at, at, new)
+        e.cur = Pos { line: at, col: indent_of(e.lines[at]) }
+        return
+    }
+    let at = if before { e.cur } else { Pos { line: e.cur.line, col: next_at(e.lines[e.cur.line], e.cur.col) } }
+    let end = at
+    for _ in 0..n { end = e.put_text(end, s) }
+    e.cur = if s.contains("\n") { at } else { Pos { line: end.line, col: prev_at(e.lines[end.line], end.col) } }
+}
+
+/// Ticks or unticks the task on the cursor's line; makes one of a line that is none.
+pub fn Editor.toggle_task(mut e: Editor) {
+    e.marked = false
+    e.touch()
+    let l = e.lines[e.cur.line].clone()
+    let i = indent_of(l)
+    let n = marker_len(l)
+    let was = l.len()
+    e.lines[e.cur.line] = if n == i + 6 { "${l[0..i + 3]}${if l.byte(i + 3) == ' ' { "x" } else { " " }}${l[i + 4..l.len()]}" }
+        else if n > 0 && kind_of(l, false) is .List { "${l[0..n]}[ ] ${l[n..l.len()]}" }
+        else { "${l[0..i]}- [ ] ${l[i..l.len()]}" }
+    e.cur.col += e.lines[e.cur.line].len() - was
+    e.settle()
+}
+
+pub fn Editor.select_all(mut e: Editor) {
+    e.clear_pending()
+    e.mode = .VisualLine
+    e.anchor = Pos {}
+    e.cur = Pos { line: e.lines.len() - 1 }
+}
+
+priv fn Editor.visual(e: Editor) -> bool { e.mode is .Visual | .VisualLine }
+
+priv fn Editor.start_insert(mut e: Editor, col: u64) {
+    e.clear_pending()
+    e.goal = .None
+    e.cur.col = col
+    e.mode = .Insert
+}
+
+/// Reads one key outside insert mode.
+priv fn Editor.command(mut e: Editor, k: Key) {
+    let c = k.ch
+    let n = max(1, max(1, e.count) * max(1, e.op_count))
+    let counted = e.count > 0 || e.op_count > 0
+    let line = e.lines[e.cur.line].clone()
+    if c == K_ESC || (k.ctrl && c == '[') || (k.ctrl && c == 'c' && !e.visual()) { e.clear_pending(); e.mode = .Normal; e.no_dot = true; return }
+
+    if e.pend != 0 { let pend = e.pend; e.pend = 0; e.second(pend, k, n, counted); return }
+
+    if k.ctrl {
+        e.no_dot = true
+        if c == 'c' || c == 'x' { if e.selection() is .Some(r) { e.mode = .Normal; e.apply(if c == 'c' { 'y' } else { 'd' }, r) } }
+        else if c == 'r' || c == 'y' { for _ in 0..n { e.redo_one() } }
+        else if c == 'z' { e.undo_one() }
+        else if c == 'a' { e.select_all(); return }
+        else if c == 'd' { e.rows(e.half, true) }
+        else if c == 'u' { e.rows(e.half, false) }
+        else if c == 'f' { e.rows(e.half * 2, true) }
+        else if c == 'b' { e.rows(e.half * 2, false) }
+        else if c == K_HOME { e.cur = Pos {} }
+        else if c == K_END { e.cur = Pos { line: e.lines.len() - 1 } }
+        else if c == K_LEFT { e.cur = e.word_back(e.cur, false) }
+        else if c == K_RIGHT { e.cur = e.word_next(e.cur, false) }
+        e.clear_pending()
+        return
+    }
+    if (c >= '1' && c <= '9') || (c == '0' && e.count > 0) { e.count = min(e.count * 10 + (c - '0').to_u64(), 9999); return }
+    if c == 'g' || c == 'z' || c == 'f' || c == 't' || c == 'F' || c == 'T' || (c == 'r' && e.op == 0) || c == 'Z' { e.pend = c; return }
+    if (c == 'i' || c == 'a') && (e.op != 0 || e.visual()) { e.pend = c; return }
+    if c == K_PGDN || c == K_PGUP { e.rows(e.half * 2, c == K_PGDN); e.clear_pending(); return }
+
+    if e.op != 0 {
+        // The operator twice means whole lines: dd, cc, yy, >>.
+        if c == e.op {
+            let op = e.op
+            let r = Stretch { a: Pos { line: e.cur.line }, b: Pos { line: min(e.cur.line + n - 1, e.lines.len() - 1) }, line: true }
+            e.clear_pending()
+            e.apply(op, r)
+            return
+        }
+        let vertical = c == 'j' || c == 'k' || c == K_UP || c == K_DOWN
+        // `dj` on the last line does nothing.
+        if vertical && ((c == 'j' || c == K_DOWN) && e.cur.line + 1 >= e.lines.len() || (c == 'k' || c == K_UP) && e.cur.line == 0) { e.clear_pending(); return }
+        if e.motion(k, n, counted) is .Some(m) { e.go(m, vertical) } else { e.clear_pending() }
+        return
+    }
+
+    if e.visual() { e.visual_key(k, n, counted); return }
+
+    if (c == 'j' || c == 'k' || c == K_UP || c == K_DOWN) && !counted { e.rows(1, c == 'j' || c == K_DOWN); e.clear_pending(); return }
+    if e.motion(k, n, counted) is .Some(m) { e.go(m, c == 'j' || c == 'k' || c == K_UP || c == K_DOWN); return }
+
+    let here = e.cur
+    let end_of = Pos { line: here.line, col: line.len() }
+    if c == 'd' || c == 'c' || c == 'y' || c == '>' || c == '<' { e.op = c; e.op_count = e.count; e.count = 0; return }
+    e.clear_pending()
+    if c == 'i' { e.start_insert(here.col) }
+    else if c == 'a' { e.start_insert(next_at(line, here.col)) }
+    else if c == 'I' { e.start_insert(indent_of(line)) }
+    else if c == 'A' { e.start_insert(line.len()) }
+    else if c == 'o' || c == 'O' {
+        let at = if c == 'o' { here.line + 1 } else { here.line }
+        e.touch()
+        e.set_lines(at, at, [line[0..indent_of(line)].clone()])
+        e.cur = Pos { line: at }
+        e.start_insert(e.lines[at].len())
+    } else if c == 'x' || c == K_DEL || c == 's' {
+        let b = here.col
+        for _ in 0..n { b = next_at(line, b) }
+        e.apply(if c == 's' { 'c' } else { 'd' }, Stretch { a: here, b: Pos { line: here.line, col: b } })
+    } else if c == 'X' {
+        let a = here.col
+        for _ in 0..n { a = prev_at(line, a) }
+        e.apply('d', Stretch { a: Pos { line: here.line, col: a }, b: here })
+    } else if c == 'D' { e.apply('d', Stretch { a: here, b: end_of }) }
+    else if c == 'C' { e.apply('c', Stretch { a: here, b: end_of }) }
+    else if c == 'S' { e.apply('c', Stretch { a: here, b: here, line: true }) }
+    else if c == 'Y' { e.apply('y', Stretch { a: here, b: here, line: true }) }
+    else if c == 'p' || c == 'P' { e.paste(n, c == 'P') }
+    else if c == 'J' { e.join(max(1, n - (if n > 1 { 1 } else { 0 }))) }
+    else if c == '~' {
+        let b = here.col
+        for _ in 0..n { b = next_at(line, b) }
+        if b > here.col { e.apply('~', Stretch { a: here, b: Pos { line: here.line, col: b } }); e.cur.col = b }
+    } else if c == 'u' { e.no_dot = true; for _ in 0..n { e.undo_one() } }
+    else if c == 'v' { e.anchor = here; e.mode = .Visual }
+    else if c == 'V' { e.anchor = here; e.mode = .VisualLine }
+    else if c == ':' { e.ask = .Commands }
+    else if c == '/' { e.ask = .Search }
+    else if c == '?' { e.ask = .SearchBack }
+    else if c == '.' {
+        let again = e.dot.clone()
+        e.no_dot = true
+        e.playing = true
+        for _ in 0..n { for q in again { e.key(q) } }
+        e.playing = false
+    }
+}
+
+priv fn Editor.join(mut e: Editor, times: u64) {
+    for _ in 0..times {
+        let l = e.cur.line
+        if l + 1 >= e.lines.len() { return }
+        e.touch()
+        let a = e.lines[l].clone()
+        let next = e.lines[l + 1].trim()
+        let gap = if a.len() == 0 || a.ends_with(" ") || next.len() == 0 { "" } else { " " }
+        e.set_lines(l, l + 2, ["$a$gap$next"])
+        e.cur = Pos { line: l, col: a.len() }
+    }
+}
+
+/// The key after g, z, f, r and the like.
+priv fn Editor.second(mut e: Editor, pend: u32, k: Key, n: u64, counted: bool) {
+    let c = if k.ch == K_ENTER { '\n' } else { k.ch }
+    let line = e.lines[e.cur.line].clone()
+    if pend == 'f' || pend == 't' || pend == 'F' || pend == 'T' {
+        e.find = Key { ch: pend }
+        e.find_ch = c
+        if e.find_on_line(pend, c, n, false) is .Some(m) { e.go(m, false) } else { e.clear_pending() }
+        return
+    }
+    if pend == 'i' || pend == 'a' {
+        let op = e.op
+        let found = e.object(pend == 'a', c)
+        e.clear_pending()
+        if found is .Some(r) {
+            if e.visual() {
+                e.anchor = r.a
+                e.cur = if r.line { r.b } else { e.backwards(r.b) ?? r.a }
+                if r.line { e.mode = .VisualLine }
+            } else { e.apply(op, r) }
+        }
+        return
+    }
+    if pend == 'r' {
+        e.clear_pending()
+        if e.selection() is .Some(r) {
+            e.mode = .Normal
+            let part = if r.line { Stretch { a: Pos { line: r.a.line }, b: Pos { line: r.b.line, col: e.lines[r.b.line].len() } } } else { r }
+            let out = ""
+            for q in e.get(part).chars() { out.push(if q == '\n' { "\n" } else { char_str(c) }) }
+            e.cut(part)
+            let _ = e.put_text(part.a, out)
+            e.cur = part.a
+            return
+        }
+        let b = e.cur.col
+        let out = ""
+        for _ in 0..n { if b >= line.len() { return }; b = next_at(line, b); out.push(char_str(c)) }
+        let a = e.cur
+        e.cut(Stretch { a, b: Pos { line: a.line, col: b } })
+        let end = e.put_text(a, out)
+        e.cur = if c == '\n' { end } else { Pos { line: end.line, col: prev_at(e.lines[end.line], end.col) } }
+        return
+    }
+    if pend == 'g' {
+        if c == 'g' { let l = if counted { min(n - 1, e.lines.len() - 1) } else { 0 }; e.go(Move { to: Pos { line: l, col: indent_of(e.lines[l]) }, line: true }, false); return }
+        if c == 'j' || c == 'k' { e.clear_pending(); e.rows(n, c == 'j'); return }
+        if c == 'u' || c == 'U' || c == '~' {
+            if e.selection() is .Some(r) { e.clear_pending(); e.mode = .Normal; e.apply(c, r) } else { e.op = c; e.op_count = e.count; e.count = 0 }
+            return
+        }
+        e.clear_pending()
+        return
+    }
+    e.clear_pending()
+    e.no_dot = true
+    if pend == 'z' { e.ask = if c == 't' { .Top } else if c == 'b' { .Bottom } else { .Center } }
+    if pend == 'Z' && c == 'Z' { e.ask = .SaveQuit }
+}
+
+priv fn Editor.visual_key(mut e: Editor, k: Key, n: u64, counted: bool) {
+    let c = k.ch
+    if (c == 'j' || c == 'k' || c == K_UP || c == K_DOWN) && !counted && e.mode is .Visual { e.rows(1, c == 'j' || c == K_DOWN); return }
+    if e.motion(k, n, counted) is .Some(m) { e.go(m, c == 'j' || c == 'k' || c == K_UP || c == K_DOWN); return }
+    e.clear_pending()
+    let .Some(r) = e.selection() else { return }
+    if c == 'v' { e.mode = if e.mode is .Visual { .Normal } else { .Visual }; return }
+    if c == 'V' { e.mode = if e.mode is .VisualLine { .Normal } else { .VisualLine }; return }
+    if c == 'o' { let a = e.anchor; e.anchor = e.cur; e.cur = a; return }
+    if c == ':' { e.ask = .Commands; return }
+    if c == '/' { e.ask = .Search; return }
+    if c == '?' { e.ask = .SearchBack; return }
+    let whole = Stretch { a: Pos { line: r.a.line }, b: r.b, line: true }
+    let was = e.cur
+    e.mode = .Normal
+    if c == 'd' || c == 'x' || c == K_DEL { e.apply('d', r) }
+    else if c == 'c' || c == 's' { e.apply('c', r) }
+    else if c == 'y' { e.apply('y', r) }
+    else if c == 'D' || c == 'X' { e.apply('d', whole) }
+    else if c == 'C' || c == 'S' { e.apply('c', whole) }
+    else if c == 'Y' { e.apply('y', whole) }
+    else if c == '>' || c == '<' { e.apply(c, whole) }
+    else if c == 'u' || c == 'U' || c == '~' { e.apply(c, r) }
+    else if c == 'J' { e.cur = Pos { line: r.a.line }; e.join(max(1, r.b.line - r.a.line)) }
+    else if c == 'I' && r.line { e.start_insert(0); e.cur.line = r.a.line }
+    else if c == 'A' { e.cur = Pos { line: r.b.line, col: if r.line { e.lines[r.b.line].len() } else { r.b.col } }; e.mode = .Insert }
+    else if c == 'p' || c == 'P' {
+        let (put, put_line) = (e.reg.clone(), e.reg_line)
+        e.apply('d', r)
+        let (gone, gone_line) = (e.reg.clone(), e.reg_line)
+        e.touch()
+        if put_line && !r.line { let _ = e.put_text(r.a, "\n$put\n") }
+        else if r.line {
+            // Cutting every line leaves one empty line, which makes way too.
+            let all = e.is_empty()
+            e.set_lines(r.a.line, if all { 1 } else { r.a.line }, split_lines(put))
+            e.cur = Pos { line: r.a.line }
+        } else {
+            let end = e.put_text(r.a, put)
+            e.cur = if put.contains("\n") { r.a } else { Pos { line: end.line, col: prev_at(e.lines[end.line], end.col) } }
+        }
+        e.reg = gone
+        e.reg_line = gone_line
+    } else { e.mode = if r.line { .VisualLine } else { .Visual }; e.cur = was }
+}

@@ -1,0 +1,504 @@
+/// The app without its window: everything it knows, and what each message changes. What has to happen outside goes into `out`.
+namespace calm
+
+@derive(Copy, Eq) pub enum Theme { Dusk, Paper, Night }
+
+/// What the window reports.
+pub enum Msg {
+    Key { k: Key, shift: bool, alt: bool }
+    Typed(str)
+    Released
+    /// Button 0 is the left one, 1 the middle one.
+    Down { x: f32, y: f32, clicks: u32, button: u8 = 0, shift: bool = false }
+    Move { x: f32, y: f32 }
+    Lift
+    Wheel { x: f32, dy: f32, y: f32 = 0.0, dx: f32 = 0.0, ctrl: bool = false, shift: bool = false }
+    Size { w: f32, h: f32, focused: bool }
+    Blink
+    Autosave
+    ToastOver
+}
+
+/// What the main loop does for it.
+pub enum Out { Tap(Tap), PickPicture, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, FullScreen, Quit }
+
+@derive(Copy, Eq) pub enum List { Commands, Notes, Sounds }
+
+pub struct Launch { pub list: List = .Commands, pub query: str = "", pub sel: u64 = 0, pub top: u64 = 0, pub found: Vec<Entry> = [] }
+
+pub struct App {
+    pub ed: Editor
+    pub out: Vec<Out> = []
+    pub w: f32 = 1060.0
+    pub h: f32 = 720.0
+    pub focused: bool = true
+    pub theme: Theme = .Dusk
+    pub zoom: f32 = 1.0
+    /// Which of `sounds()`: 0 is none.
+    pub sound: u64 = 1
+    /// The one Ctrl M goes back to.
+    pub sound_was: u64 = 1
+    /// 1 to 5.
+    pub volume: u64 = 3
+    pub focus: bool = false
+    pub split: bool = false
+    pub open: bool = false
+    pub launch: Launch
+    pub desk: Desk
+    pub film: Film = Film {}
+    pub tex: Map<str, Tex> = Map.new()
+    /// Another note is on its way: what is typed meanwhile waits for it.
+    pub busy: bool = false
+    pub later: Vec<Msg> = []
+    /// The search line while it is being typed.
+    pub search: Option<str> = .None
+    priv search_from: Pos = Pos {}
+    /// Found words are marked until Esc or writing goes on.
+    pub marked: bool = false
+    pub toast: str = ""
+    pub toast_on: bool = false
+    /// Counts what restarts the caret's blinking.
+    pub beat: u64 = 0
+    pub lit: bool = true
+    /// Half blinks since the last key. After half a minute the caret rests, and so does the computer.
+    pub blinks: u64 = 0
+    pub notes: Vec<Note> = []
+    pub path: str = ""
+    /// Goes up with every note opened, so nothing glides from the last one.
+    pub visit: u64 = 1
+    pub saved: u64 = 0
+    pub words: u64 = 0
+    priv words_rev: u64 = 0xffff_ffff
+    pub scroll: f32 = 0.0
+    pub page_scroll: f32 = 0.0
+    pub page: Page = Page {}
+    pub today: str = ""
+    priv held: u32 = 0
+    priv dragging: bool = false
+    /// Width of one cell as a part of the text size.
+    pub advance: f32 = 0.6
+}
+
+pub fn App.new() -> App { App { ed: blank(), launch: Launch {}, desk: Desk.of(Board.of("")) } }
+/// An empty note is ready to be written in.
+priv fn blank() -> Editor { let e = Editor.of(""); e.mode = .Insert; e }
+
+/// Where things are, in points of the window.
+@derive(Copy) pub struct Place {
+    pub cell: f32, pub text_x: f32, pub cols: u64, pub top: f32, pub view_h: f32
+    /// The page's panel, and where its text starts and how wide it is.
+    pub page_x: f32, pub page_w: f32, pub page_text_x: f32, pub page_text_w: f32
+}
+pub const TOP: f32 = 64.0
+pub const FOOT: f32 = 44.0
+
+pub fn App.place(a: App) -> Place {
+    let cell = 17.0 * a.advance * a.zoom
+    // A narrow window has room for one of the two.
+    let narrow = a.w < 760.0
+    let pane = if a.split && !narrow { a.w * 0.5 } else { a.w }
+    let side = cell * 4.0 + (if pane < 560.0 { 6.0 } else { 24.0 })
+    let cols = max(12, min(72, (hi(pane - side * 2.0, 60.0) / cell).to_u64()))
+    let page_w = if narrow { a.w } else { a.w * 0.5 }
+    let inner = lo(page_w - (if page_w < 480.0 { 48.0 } else { 104.0 }), 680.0 * a.zoom)
+    let page_x = a.w - page_w
+    Place {
+        cell, cols, text_x: (pane - cols.to_f32() * cell) / 2.0, top: TOP, view_h: hi(a.h - TOP - FOOT, 60.0),
+        page_x, page_w, page_text_x: (page_w - inner) / 2.0, page_text_w: inner,
+    }
+}
+pub fn lo(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn hi(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// Where the caret is in the text: from the left edge of the column, from the top, how high its row is, and how wide the character under it.
+pub fn App.caret(a: App) -> (f32, f32, f32, f32) { a.caret_at(a.zoom) }
+pub fn App.caret_at(a: App, zoom: f32) -> (f32, f32, f32, f32) {
+    let p = a.ed.cur
+    let b = a.ed.boxes[p.line]
+    let r = row_at(b.rows, p.col)
+    let (size, row) = size_of(b.kind)
+    let cell = size * a.advance * zoom
+    let under = char_at(a.ed.lines[p.line], p.col)
+    (cell_at(a.ed.lines[p.line], b.rows[r], p.col).to_f32() * cell, (b.y + r.to_f32() * row) * zoom, row * zoom, cell * max(1, if under == 0 { 1 } else { cells_of(under) }).to_f32())
+}
+
+priv fn App.text_h(a: App) -> f32 { let b = a.ed.boxes[a.ed.boxes.len() - 1]; (b.y + b.h) * a.zoom }
+
+/// Brings the caret into view. `at` puts it that far down instead.
+pub fn App.follow(mut a: App, at: Option<f32>) {
+    if a.desk.shown { a.keep_near(); return }
+    let g = a.place()
+    let (_, y, row, _) = a.caret()
+    if at is .Some(part) { a.scroll = y - g.view_h * part; if !a.focus { a.scroll = hi(a.scroll, 0.0) } }
+    else if a.focus { a.scroll = y - g.view_h * 0.42 }
+    else {
+        let edge = lo(row * 2.0, g.view_h * 0.25)
+        if y - edge < a.scroll { a.scroll = hi(y - edge, 0.0) }
+        if y + row + edge > a.scroll + g.view_h { a.scroll = y + row + edge - g.view_h }
+    }
+    a.follow_page()
+}
+
+/// The page shows the part being written, level with the caret.
+pub fn App.follow_page(mut a: App) {
+    if !a.split || a.desk.shown { return }
+    let g = a.place()
+    let at: u64 = 0
+    for i in 0..a.ed.cur.line { at += a.ed.lines[i].len() + 1 }
+    let (_, y, _, _) = a.caret()
+    a.page_scroll = lo(hi(a.page.place(at) - (y - a.scroll), 0.0), hi(a.page.h - g.view_h * 0.6, 0.0))
+}
+
+pub fn App.refit(mut a: App) {
+    let g = a.place()
+    a.ed.cols = g.cols
+    if a.desk.shown { if a.desk.board.at(a.desk.open) is .Some(i) { a.ed.cols = max(8, ((a.desk.board.blocks[i].w - PAD_X * 2.0) / (17.0 * a.advance)).to_u64()) } }
+    a.ed.half = max(3, (g.view_h / (60.0 * a.zoom)).to_u64())
+    a.ed.lay()
+}
+
+priv fn App.say(mut a: App, s: str) { a.toast = s.clone(); a.toast_on = true }
+
+/// Whether a command is what is on now.
+pub fn App.is_on(a: App, c: Cmd) -> bool {
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+}
+
+/// Another note takes the place of this one.
+pub fn App.show(mut a: App, path: str, text: str, board: Option<SavedBoard>) {
+    a.desk = Desk.of(if board is .Some(b) { board_from(b.blocks, text) } else { Board.of(text) })
+    if board is .Some(b) {
+        a.desk.shown = b.shown
+        a.desk.x = b.x.to_f32() / 10.0
+        a.desk.y = b.y.to_f32() / 10.0
+        a.desk.zoom = hi(lo(b.zoom.to_f32() / 1000.0, 4.0), 0.08)
+        a.desk.placed = true
+    }
+    let (reg, reg_line) = (a.ed.reg.clone(), a.ed.reg_line)
+    a.ed = if text.len() == 0 { blank() } else { Editor.of(text) }
+    a.ed.reg = reg
+    a.ed.reg_line = reg_line
+    a.path = path.clone()
+    a.tex = Map.new()
+    a.saved = a.ed.rev
+    a.words_rev = 0xffff_ffff
+    a.visit += 1
+    a.marked = false
+    a.search = .None
+    a.scroll = 0.0
+    a.page_scroll = 0.0
+    a.refit()
+    if a.desk.shown { a.ed.mode = .Normal; a.ed.settle() }
+    a.follow(.None)
+    a.tally()
+}
+
+pub fn App.is_dragging(a: App) -> bool { a.dragging || !(a.desk.act is .None) }
+pub fn App.unsaved(a: App) -> bool { a.ed.rev != a.saved || a.desk.rev != a.desk.saved }
+
+pub fn App.tally(mut a: App) { if a.words_rev != a.ed.rev { a.words = word_count(a.ed.lines); a.words_rev = a.ed.rev } }
+
+pub fn App.start_launch(mut a: App, commands: bool) { a.list(if commands { .Commands } else { .Notes }) }
+pub fn App.list(mut a: App, list: List) {
+    a.open = true
+    a.search = .None
+    a.launch = Launch { list }
+    if list is .Notes { a.out.push(.ReadNotes) }
+    a.refind()
+    // The sound there is now is the one to start from.
+    if list is .Sounds { a.launch.sel = a.sound }
+}
+pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query) } }
+
+pub fn App.run(mut a: App, c: Cmd) {
+    match c {
+        .NewNote => { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load("")) }
+        .OpenNote => { a.start_launch(false); return }
+        .Board => a.flip()
+        .Picture => a.out.push(.PickPicture)
+        .Tidy => a.tidy()
+        .SeeAll => { if !a.desk.shown { a.flip() }; a.desk.picked = []; a.see_all() }
+        .Preview => { if a.desk.shown { a.flip(); a.split = false }; a.split = !a.split; a.refit(); a.follow(.None) }
+        .Focus => { a.focus = !a.focus; a.follow(.None); a.scroll = if a.focus { a.scroll } else { hi(a.scroll, 0.0) } }
+        .Sound => { a.choose_sound(if a.sound > 0 { 0 } else { a.sound_was }) }
+        .Sounds => { a.list(.Sounds); return }
+        .Voice(i) => a.choose_sound(i)
+        .Louder => { if a.sound == 0 { a.sound = a.sound_was }; a.volume = min(5, a.volume + 1); a.say("Typing sound ${a.volume} of 5") }
+        .Softer => { a.volume = max(1, less(a.volume, 1)); a.say("Typing sound ${a.volume} of 5") }
+        .Dusk => a.theme = .Dusk
+        .Paper => a.theme = .Paper
+        .Night => a.theme = .Night
+        .Bigger => a.resize(lo(a.zoom + 0.1, 2.0))
+        .Smaller => a.resize(hi(a.zoom - 0.1, 0.7))
+        .Task => { a.ed.toggle_task(); a.follow(.None) }
+        .Date => { let d = a.today.clone(); a.ed.type_text(d); a.follow(.None) }
+        .CopyAll => { a.settle_open(); let t = a.whole_text(); a.out.push(.Copy(t)); a.say("Copied") }
+        .Save => { a.out.push(.Save); a.say("Saved") }
+        .Delete => a.out.push(.Delete)
+        .Folder => a.out.push(.Folder)
+        .FullScreen => a.out.push(.FullScreen)
+        .Quit => { a.out.push(.Save); a.out.push(.Quit) }
+        .Line(n) => { a.ed.cur = Pos { line: less(n, 1) }; a.ed.settle(); a.follow(.Some(0.4)) }
+        .Note(i) => { if i < a.notes.len() { let p = a.notes[i].path.clone(); if p != a.path { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(p)) } } }
+    }
+    match c { .Preview | .Focus | .Sound | .Voice(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
+}
+priv fn App.resize(mut a: App, z: f32) { a.zoom = std.f32.round(z * 10.0) / 10.0; a.refit(); a.follow(.Some(0.4)) }
+
+pub fn App.choose_sound(mut a: App, i: u64) {
+    if i > 0 { a.sound_was = i }
+    a.sound = i
+    a.say(if i == 0 { "Typing sound off" } else { "Typing sound: ${voices()[i].name}" })
+}
+/// The sound a key makes now. In the list of sounds that is the one under the bar, to try it.
+pub fn App.voice(a: App) -> u64 {
+    if a.open && a.launch.list is .Sounds && a.launch.sel < a.launch.found.len() { if a.launch.found[a.launch.sel].cmd is .Voice(i) { return i } }
+    a.sound
+}
+/// The writing of every block, the note first.
+pub fn App.whole_text(a: App) -> str {
+    let out: Vec<str> = []
+    for b in a.desk.board.blocks { if b.id == MAIN && b.text.len() > 0 { out.push(b.text.clone()) } }
+    for b in a.desk.board.blocks { if b.id != MAIN && b.text.len() > 0 { out.push(b.text.clone()) } }
+    std.text.join(out, "\n\n")
+}
+priv fn App.tidy(mut a: App) {
+    if !a.desk.shown { a.flip() }
+    a.stop_writing()
+    a.remember()
+    let hs: Vec<f32> = [if a.there(b) { a.high(b) } else { 0.0 } for b in a.desk.board.blocks]
+    a.desk.board.tidy(hs)
+    a.desk.picked = []
+    a.see_all()
+}
+
+/// Shortcuts that work everywhere.
+priv fn shortcut(k: Key, shift: bool) -> Option<Cmd> {
+    if k.ch == 0xF70B { return .Some(.FullScreen) }
+    if !k.ctrl { return .None }
+    let c = k.ch
+    if c == 'n' { .Some(.NewNote) } else if c == ' ' { .Some(.Board) } else if c == 'g' { .Some(.Tidy) } else if c == 'p' && !shift { .Some(.OpenNote) } else if c == 'e' || c == '\\' { .Some(.Preview) }
+    else if c == '.' { .Some(.Focus) } else if c == 'm' { .Some(.Sound) } else if c == 's' { .Some(.Save) } else if c == 'q' { .Some(.Quit) }
+    else if c == '=' || c == '+' { .Some(.Bigger) } else if c == '-' { .Some(.Smaller) } else if c == K_ENTER { .Some(.Task) } else { .None }
+}
+
+priv fn App.key(mut a: App, k: Key, shift: bool) {
+    a.beat += 1
+    a.blinks = 0
+    a.lit = true
+    // A key that is held down sounds once.
+    let code = k.ch + 1
+    if a.held != code {
+        a.held = code
+        a.out.push(.Tap(tap_of(k.ch)))
+    }
+    if k.ctrl && (k.ch == 'k' || (k.ch == 'p' && shift)) {
+        if a.open && a.launch.list is .Commands { a.open = false } else { a.start_launch(true) }
+        return
+    }
+    if k.ctrl && k.ch == 'v' { a.out.push(.Paste); return }
+    if a.open {
+        // Ctrl N and Ctrl P walk the list.
+        if !(k.ctrl && (k.ch == 'n' || k.ch == 'p' || k.ch == 'u' || k.ch == 'w')) {
+            if shortcut(k, shift) is .Some(c) { a.open = false; a.run(c); return }
+        }
+        a.launch_key(k)
+        return
+    }
+    if shortcut(k, shift) is .Some(c) { a.run(c); return }
+    if a.search is .Some(_) { a.search_key(k); return }
+    if a.desk.shown && !a.desk.writing { a.desk_key(k, shift); return }
+    // On the board Esc leaves the block once the editor has nothing to leave itself.
+    if a.desk.writing && k.ch == K_ESC && a.ed.idle() { a.stop_writing(); return }
+    let (rev, yanks) = (a.ed.rev, a.ed.yanks)
+    a.ed.key(k)
+    if a.ed.mode is .Insert || k.ch == K_ESC { a.marked = false } else if !k.ctrl && (k.ch == 'n' || k.ch == 'N' || k.ch == '*' || k.ch == '#') { a.marked = true }
+    if a.ed.yanks != yanks { let t = a.ed.clip(); a.out.push(.Copy(t)) }
+    if a.ed.rev != rev { a.tally() }
+    let ask = a.ed.ask
+    a.ed.ask = .None
+    match ask {
+        .None => a.follow(.None)
+        .Commands => a.start_launch(true)
+        .Search | .SearchBack => { a.search = .Some(""); a.marked = true; a.search_from = a.ed.cur; a.ed.back = ask is .SearchBack }
+        .Center => a.follow(.Some(0.42))
+        .Top => a.follow(.Some(0.06))
+        .Bottom => a.follow(.Some(0.86))
+        .SaveQuit => a.run(.Quit)
+    }
+}
+
+/// The text of a one-line field after a key.
+priv fn edited(s: str, k: Key) -> str {
+    if k.ch == K_BS && !k.ctrl { return s[0..prev_at(s, s.len())].clone() }
+    if k.ctrl && k.ch == 'u' { return "" }
+    if k.ctrl && (k.ch == 'w' || k.ch == K_BS) {
+        let i = s.len()
+        while i > 0 && s.byte(i - 1) == ' ' { i -= 1 }
+        while i > 0 && s.byte(i - 1) != ' ' { i -= 1 }
+        return s[0..i].clone()
+    }
+    if !k.ctrl && k.ch >= 32 && (k.ch < 0xF700 || k.ch > 0xF8FF) && k.ch != K_DEL { return "$s${char_str(k.ch)}" }
+    s.clone()
+}
+
+pub const REST: u64 = 54
+pub const SHOWN: u64 = 9
+
+priv fn App.launch_key(mut a: App, k: Key) {
+    let n = a.launch.found.len()
+    if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) { a.open = false; return }
+    if k.ch == K_BS && a.launch.query.len() == 0 { a.open = false; return }
+    if k.ch == K_ENTER {
+        if a.launch.sel < n { let c = a.launch.found[a.launch.sel].cmd; a.open = false; a.run(c) }
+        return
+    }
+    let step: i64 = if k.ch == K_DOWN || k.ch == K_TAB || (k.ctrl && k.ch == 'n') || (k.ctrl && k.ch == 'j') { 1 } else if k.ch == K_UP || (k.ctrl && k.ch == 'p') { -1 } else { 0 }
+    if step != 0 {
+        if n > 0 { a.launch.sel = if step > 0 { (a.launch.sel + 1) % n } else { (a.launch.sel + n - 1) % n } }
+        a.launch.top = max(less(a.launch.sel + 1, SHOWN), min(a.launch.top, a.launch.sel))
+        return
+    }
+    let q = edited(a.launch.query, k)
+    if q == a.launch.query { return }
+    if a.launch.list is .Notes && q == ">" { a.start_launch(true); return }
+    a.launch.query = q
+    a.launch.sel = 0
+    a.launch.top = 0
+    a.refind()
+}
+
+priv fn App.search_key(mut a: App, k: Key) {
+    let q = a.search ?? ""
+    if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) || (k.ch == K_BS && q.len() == 0) { a.search = .None; a.ed.query = ""; a.ed.cur = a.search_from; a.ed.settle(); a.follow(.None); return }
+    if k.ch == K_ENTER { a.search = .None; return }
+    let next = edited(q, k)
+    a.ed.query = next.clone()
+    a.search = .Some(next)
+    // Every letter looks again from where the search began.
+    a.ed.cur = a.search_from
+    a.ed.find_next(true)
+    a.ed.settle()
+    a.follow(.None)
+}
+
+/// Text from the clipboard, wherever the caret is.
+pub fn App.paste(mut a: App, s: str) {
+    if a.open { a.launch.query = "${a.launch.query}${s.replace("\r", "").replace("\n", " ")}"; a.launch.sel = 0; a.launch.top = 0; a.refind(); return }
+    if a.search is .Some(q) { let next = "$q${s.replace("\r", "").replace("\n", " ")}"; a.ed.query = next.clone(); a.search = .Some(next); a.ed.find_next(true); a.ed.settle(); return }
+    if a.desk.shown && !a.desk.writing { let (x, y) = a.free_place(); a.new_text(x, y, CARD_W) }
+    a.ed.type_text(s)
+    a.tally()
+    a.follow(.None)
+}
+
+/// Where the text in the editor starts in the window, and how large it is.
+pub fn App.sheet(a: App) -> (f32, f32, f32) {
+    if a.desk.shown {
+        let b = a.desk.board.blocks[a.desk.board.at(a.desk.open) ?? 0]
+        let z = a.desk.zoom
+        return ((b.x + PAD_X - a.desk.x) * z + a.w / 2.0, (b.y + PAD_Y - a.desk.y) * z + a.h / 2.0, z)
+    }
+    let g = a.place()
+    (g.text_x, g.top - a.scroll, a.zoom)
+}
+
+/// Which place in the text a point of the window is on.
+priv fn App.pos_at(a: App, x: f32, y: f32) -> Pos {
+    let (left, top, zoom) = a.sheet()
+    let ty = (y - top) / zoom
+    let line: u64 = 0
+    for i in 0..a.ed.boxes.len() { if a.ed.boxes[i].y <= ty { line = i } else { break } }
+    let b = a.ed.boxes[line]
+    let (size, row) = size_of(b.kind)
+    let r = min((hi(ty - b.y, 0.0) / row).to_u64(), b.rows.len() - 1)
+    let cell = size * a.advance * zoom
+    Pos { line, col: byte_at(a.ed.lines[line], b.rows[r], std.f32.floor((x - left) / cell + (if a.ed.mode is .Insert { 0.5 } else { 0.0 })).to_i64()) }
+}
+
+/// The launcher's box: x, y, width, and where its rows start.
+pub fn App.launch_place(a: App) -> (f32, f32, f32) { let w = lo(580.0, a.w - 24.0); ((a.w - w) / 2.0, lo(84.0, a.h * 0.1), w) }
+pub const FIELD_H: f32 = 56.0
+pub const ENTRY_H: f32 = 40.0
+
+priv fn App.entry_at(a: App, x: f32, y: f32) -> Option<u64> {
+    let (lx, ly, lw) = a.launch_place()
+    let from = ly + FIELD_H + 6.0
+    if x < lx || x > lx + lw || y < from { return .None }
+    let i = ((y - from) / ENTRY_H).to_u64()
+    if i < SHOWN && a.launch.top + i < a.launch.found.len() { .Some(a.launch.top + i) } else { .None }
+}
+
+/// The pointer goes down in the text of the editor.
+pub fn App.point_in_text(mut a: App, x: f32, y: f32, clicks: u32) {
+    a.search = .None
+    if a.ed.mode is .Visual | .VisualLine { a.ed.mode = .Normal }
+    a.ed.cur = a.pos_at(x, y)
+    a.ed.settle()
+    a.ed.anchor = a.ed.cur
+    a.dragging = true
+    if clicks == 2 { a.ed.mode = .Normal; a.ed.settle(); a.ed.keys("viw"); a.dragging = false }
+    else if clicks >= 3 { a.ed.mode = .Normal; a.ed.settle(); a.ed.keys("V"); a.dragging = false }
+    a.beat += 1
+    a.blinks = 0
+    a.lit = true
+}
+
+pub fn App.update(mut a: App, move m: Msg) {
+    if a.busy && m is .Key { .. } | .Typed(_) | .Down { .. } { a.later.push(move m); return }
+    match move m {
+        .Key { k, shift, alt } => { if !alt { a.key(k, shift) } }
+        .Typed(s) => { for c in s.chars() { if c >= 32 { a.key(Key { ch: c }, false) } } }
+        .Released => { a.desk.space = false; if a.held != 0 { a.held = 0; a.out.push(.Tap(.Release)) } }
+        .Down { x, y, clicks, button, shift } => {
+            if a.open {
+                let (lx, ly, lw) = a.launch_place()
+                if a.entry_at(x, y) is .Some(i) { let c = a.launch.found[i].cmd; a.open = false; a.run(c) }
+                else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() { a.open = false }
+                return
+            }
+            if a.desk.shown { a.desk_down(x, y, clicks, button, shift); return }
+            if button != 0 { return }
+            let g = a.place()
+            if a.split && x >= g.page_x {
+                let (px, py) = (x - g.page_x - g.page_text_x, y - g.top + a.page_scroll)
+                for l in a.page.links { if px >= l.x && px <= l.x + l.w && py >= l.y && py <= l.y + l.h { a.out.push(.Open(l.url.clone())) } }
+                return
+            }
+            a.point_in_text(x, y, clicks)
+        }
+        .Move { x, y } => {
+            if a.open { if a.entry_at(x, y) is .Some(i) { a.launch.sel = i } }
+            else if a.desk.shown && !a.dragging { a.desk_move(x, y) }
+            else if a.dragging {
+                let p = a.pos_at(x, y)
+                if p != a.ed.anchor && !(a.ed.mode is .Visual) { a.ed.mode = .Visual }
+                a.ed.cur = p
+                a.ed.settle()
+                a.follow(.None)
+            }
+        }
+        .Lift => { a.dragging = false; a.desk_lift() }
+        .Wheel { x, dy, y, dx, ctrl, shift } => {
+            let g = a.place()
+            if a.open {
+                let last = less(a.launch.found.len(), SHOWN)
+                a.launch.top = if dy > 0.0 { min(last, a.launch.top + 1) } else { less(a.launch.top, 1) }
+                a.launch.sel = min(max(a.launch.sel, a.launch.top), a.launch.top + SHOWN - 1)
+            } else if a.desk.shown { a.desk_wheel(x, y, dx, dy, ctrl, shift) }
+            else if ctrl { a.resize(hi(lo(a.zoom + (if dy < 0.0 { 0.1 } else { -0.1 }), 2.0), 0.7)) }
+            else if a.split && x >= g.page_x { a.page_scroll = lo(hi(a.page_scroll + dy, 0.0), hi(a.page.h - g.view_h * 0.6, 0.0)) }
+            else { a.scroll = lo(hi(a.scroll + dy, 0.0), hi(a.text_h() - g.view_h * 0.5, 0.0)) }
+        }
+        .Size { w, h, focused } => {
+            let resized = w != a.w || h != a.h
+            a.w = w
+            a.h = h
+            if focused != a.focused { a.focused = focused; a.beat += 1; a.blinks = 0; a.lit = true; a.held = 0; if !focused { a.desk_lift(); a.desk.space = false; a.dragging = false; a.out.push(.Save) } }
+            if resized { a.refit(); a.follow(.None) }
+        }
+        .Blink => { a.blinks += 1; a.lit = !a.lit || a.blinks >= REST }
+        .Autosave => a.out.push(.Save)
+        .ToastOver => a.toast_on = false
+    }
+}

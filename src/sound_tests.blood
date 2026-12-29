@@ -1,0 +1,37 @@
+namespace calm
+
+/// The middle of a sound's spectrum in Hz, by a plain Fourier sum up to 8 kHz.
+fn centre(pcm: Vec<f32>) -> f32 {
+    let (sum, weight): (f32, f32) = (0.0, 0.0)
+    for k in 1..160 {
+        let f = k.to_f32() * 50.0
+        let (re, im): (f32, f32) = (0.0, 0.0)
+        for i in 0..pcm.len() {
+            let p = 6.2831853 * f * i.to_f32() / 48000.0
+            re += pcm[i] * std.f32.cos(p)
+            im += pcm[i] * std.f32.sin(p)
+        }
+        let e = re * re + im * im
+        sum += e * f
+        weight += e
+    }
+    sum / weight
+}
+
+test "key sounds are short, soft and low" {
+    for kind in [Tap.Letter(0), Tap.Space, Tap.Enter, Tap.Back, Tap.Release] {
+        for take in 0..TAKES {
+            let pcm = tap_sound(kind, take)
+            let peak: f32 = 0.0
+            for s in pcm { if s.abs() > peak { peak = s.abs() } }
+            // At the usual loudness of 0.3, on top of each other, they stay far from clipping.
+            assert peak > 0.03
+            assert peak < 1.2
+            assert pcm.len() < 15000
+            assert pcm[pcm.len() - 1].abs() < 0.001
+            let mid = centre(pcm)
+
+            assert mid > 100.0 && mid < 1500.0
+        }
+    }
+}

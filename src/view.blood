@@ -1,0 +1,344 @@
+/// Draws the app. Text and shapes are painted at their places; what moves is a spring on its way there.
+namespace calm
+
+@derive(Copy) pub struct Inks { bg: ui.Color, panel: ui.Color, text: ui.Color, muted: ui.Color, faint: ui.Color, accent: ui.Color }
+
+priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+priv fn dusk() -> Inks { Inks { bg: rgb(0x1c1f26), panel: rgb(0x242832), text: rgb(0xd0d4db), muted: rgb(0x8d94a3), faint: rgb(0x5a6171), accent: rgb(0x9dbbae) } }
+priv fn paper() -> Inks { Inks { bg: rgb(0xf3f4f2), panel: rgb(0xe7e9e6), text: rgb(0x2f3338), muted: rgb(0x6b7072), faint: rgb(0xa3a8a7), accent: rgb(0x3f7364) } }
+priv fn night() -> Inks { Inks { bg: rgb(0x0e0f11), panel: rgb(0x191b1f), text: rgb(0xb9bcc2), muted: rgb(0x7c808a), faint: rgb(0x4a4e57), accent: rgb(0xc2a888) } }
+priv fn mix(a: Inks, b: Inks, t: f32) -> Inks {
+    if t <= 0.001 { return a }
+    if t >= 0.999 { return b }
+    Inks { bg: ui.Color.mix_srgb(a.bg, b.bg, t), panel: ui.Color.mix_srgb(a.panel, b.panel, t), text: ui.Color.mix_srgb(a.text, b.text, t), muted: ui.Color.mix_srgb(a.muted, b.muted, t), faint: ui.Color.mix_srgb(a.faint, b.faint, t), accent: ui.Color.mix_srgb(a.accent, b.accent, t) }
+}
+priv fn Inks.of(i: Inks, t: Tone) -> ui.Color { match t { .Text => i.text, .Muted => i.muted, .Faint => i.faint, .Accent => i.accent, .Panel => i.panel } }
+
+/// A line of text with its top left at `x`, `y`.
+pub fn ink(mut v: ui.View<Msg>, s: str, x: f32, y: f32, size: f32, face: u8, c: ui.Color) {
+    let _ = v.paint_text(s, ui.PaintText { at: ui.Rect.new(x, y, 4000.0, size * 1.4), color: c, font: ui.Font.sized(size, face) })
+}
+pub fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, radius: f32) {
+    if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c, radius }) }
+}
+
+/// The one place all input comes in: turns it into what the app understands.
+priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let m = e.mods
+    match move e.kind {
+        .Down { button, clicks } => if button is .Right { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left { 0 } else { 1 }, shift: m.shift }) }
+        .Move => if a.open || a.is_dragging() { .Send(.Move { x: e.x, y: e.y }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Lift)
+        .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl: m.cmd, shift: m.shift })
+        .Text { text } => .Send(.Typed(text))
+        .KeyUp { .. } => .Send(.Released)
+        .Key { key, .. } => {
+            let plain: u32 = match key {
+                .Tab => K_TAB, .Enter => K_ENTER, .Escape => K_ESC, .Backspace => K_BS, .Space => ' ', .Delete => K_DEL
+                .Home => K_HOME, .End => K_END, .PageUp => K_PGUP, .PageDown => K_PGDN
+                .Left => K_LEFT, .Right => K_RIGHT, .Up => K_UP, .Down => K_DOWN
+                .F { n } => 0xF700 + n.to_u32()
+                // Letters come in as text; only chords are keys.
+                .Char { ch } => if m.cmd && !m.opt { if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch } } else { 0 }
+                _ => 0
+            }
+            if key is .F { n } { return if n == 11 { .Send(.Key { k: Key { ch: 0xF70B }, shift: false, alt: false }) } else { .Pass } }
+            if plain == 0 { return .Pass }
+            .Send(.Key { k: Key { ch: plain, ctrl: m.cmd }, shift: m.shift, alt: m.opt })
+        }
+        _ => .Pass
+    }
+}
+
+/// A place at `x`, `y` in the window for what `body` draws, `w` by `h`. It may begin left of the window or above it: the box
+/// around it ends where the place ends, and holds it at that end.
+priv fn at(mut v: ui.View<Msg>, key: str, r: ui.Rect, st: ui.Style, body: |mut ui.View<Msg>| -> ()) {
+    if r.x + r.w <= 0.0 || r.y + r.h <= 0.0 { return }
+    let own = v.style(st)
+    v.col(key, ui.Box { w: .Fixed(r.x + r.w), h: .Fixed(r.y + r.h), align: .End, justify: .End }) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: own }, body)
+    }
+}
+
+pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
+    let light = v.spring("paper", if a.theme is .Paper { 1.0 } else { 0.0 }, motion.REFLOW)
+    let dark = v.spring("night", if a.theme is .Night { 1.0 } else { 0.0 }, motion.REFLOW)
+    let c = mix(mix(dusk(), night(), dark), paper(), light)
+    let g = a.place()
+    let away = v.spring("board", if a.desk.shown { 1.0 } else { 0.0 }, motion.REFLOW)
+    let part = v.spring("split", if a.split && !a.desk.shown { 1.0 } else { 0.0 }, motion.REFLOW)
+    let text_x = v.spring("text-x", g.text_x, motion.REFLOW)
+    let open = v.spring("open", if a.open { 1.0 } else { 0.0 }, motion.MORPH)
+    let toast = v.spring("toast", if a.toast_on { 1.0 } else { 0.0 }, motion.SETTLE)
+    let scroll = v.spring("scroll-${a.visit}", a.scroll, motion.SETTLE)
+    let page_scroll = v.spring("page-${a.visit}", a.page_scroll, motion.REFLOW)
+    let (cx, cy, row, cell) = a.caret_at(if a.desk.shown { 1.0 } else { a.zoom })
+    let caret = Caret {
+        x: v.spring("cx-${a.visit}", cx, motion.INSTANT), y: v.spring("cy-${a.visit}", cy, motion.INSTANT)
+        w: v.spring("cw", if a.ed.mode is .Insert { 2.0 } else { cell }, motion.SNAP), row
+        a: v.spring("lit", if a.lit && !a.open { 1.0 } else { 0.0 }, motion.SETTLE)
+    }
+    let whole = v.style(ui.Style { bg: .Some(c.bg), clip_children: true })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
+        // The page gives way early, and the board is there before it has moved far.
+        let near = ui.clamp01(1.0 - away * 2.2)
+        if away > 0.004 { draw_board(mut v, a, g, c, away, scroll, caret) }
+        if near > 0.004 {
+            at(mut v, "edit", ui.Rect.new(0.0, TOP - 16.0, a.w, g.view_h + 32.0), ui.Style { clip_children: true, opacity: near }) { mut v =>
+                draw_text(mut v, a, Sheet { x: text_x, top: 16.0 - scroll, zoom: a.zoom, cols: g.cols, low: g.view_h + 40.0, dim: a.focus }, c, caret)
+                fades(mut v, c)
+            }
+        }
+        if part > 0.002 {
+            let x = a.w - g.page_w * part
+            at(mut v, "page", ui.Rect.new(x, 0.0, g.page_w, a.h), ui.Style { clip_children: true, bg: .Some(c.panel.with_alpha(1.0)), opacity: 1.0 }) { mut v => draw_page(mut v, a, g, c, page_scroll, part) }
+        }
+        at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT, a.w, FOOT), ui.Style {}) { mut v => draw_foot(mut v, a, g, c, toast) }
+        if away > 0.004 { draw_bar(mut v, a, c, away) }
+        if open > 0.004 { draw_launch(mut v, a, c, open) }
+        draw_film(mut v, a, c)
+    }
+    v.describe_label("Note")
+    v.on_input { move e => heard(a, move e) }
+}
+
+@derive(Copy) priv struct Caret { x: f32, y: f32, w: f32, row: f32, a: f32 }
+
+/// The lines of one paragraph around the caret, for focus.
+priv fn lit_lines(e: Editor) -> (u64, u64) {
+    let l = e.cur.line
+    let (from, to) = (l, l)
+    if is_blank(e.lines[l]) { return (l, l) }
+    while from > 0 && !is_blank(e.lines[from - 1]) { from -= 1 }
+    while to + 1 < e.lines.len() && !is_blank(e.lines[to + 1]) { to += 1 }
+    (from, to)
+}
+
+/// Where and how large the editor's text is drawn, in the place that is open. `low` is where it ends.
+@derive(Copy) priv struct Sheet { x: f32, top: f32, zoom: f32, cols: u64, low: f32, dim: bool }
+
+priv fn draw_text(mut v: ui.View<Msg>, a: App, g: Sheet, c: Inks, caret: Caret) {
+    let z = g.zoom
+    let top = g.top
+    let text_x = g.x
+    let one = 17.0 * a.advance * z
+    let e = a.ed
+    let sel = e.selection()
+    let (lit_from, lit_to) = lit_lines(e)
+    let first: u64 = 0
+    while first + 1 < e.boxes.len() && top + (e.boxes[first].y + e.boxes[first].h) * z < -40.0 { first += 1 }
+    let q = if a.marked { e.query.clone() } else { "" }
+    // Behind the text: code, found words, the selection and the caret.
+    for l in first..e.boxes.len() {
+        let b = e.boxes[l]
+        if top + b.y * z > g.low { break }
+        let s = e.lines[l]
+        let (size, high) = size_of(b.kind)
+        let cell = size * a.advance * z
+        let hits = hits_in(s, q)
+        for r in 0..b.rows.len() {
+            let rw = b.rows[r]
+            let y = top + (b.y + r.to_f32() * high) * z
+            if b.kind is .Code | .Fence { block(mut v, text_x - 14.0, y, g.cols.to_f32() * one + 28.0, high * z + 0.5, c.panel, 0.0) }
+            for h in hits {
+                let (f, t) = (max(h, rw.from), min(h + q.len(), rw.to))
+                if f < t { let x = cell_at(s, rw, f); block(mut v, text_x + x.to_f32() * cell - 1.0, y + high * z * 0.14, (cell_at(s, rw, t) - x).to_f32() * cell + 2.0, high * z * 0.72, c.accent.with_alpha(if l == e.cur.line && h == e.cur.col { 0.42 } else { 0.18 }), 4.0) }
+            }
+            if sel is .Some(st) {
+                if l >= st.a.line && l <= st.b.line {
+                    let f = if st.line || l > st.a.line { 0 } else { st.a.col }
+                    let t = if st.line || l < st.b.line { s.len() } else { st.b.col }
+                    let (f2, t2) = (max(f, rw.from), min(t, rw.to))
+                    // The end of a line that is taken along shows as half a cell.
+                    let tail: f32 = if (st.line || l < st.b.line) && rw.to == s.len() { 0.5 } else { 0.0 }
+                    if f2 < t2 || tail > 0.0 && f <= rw.to {
+                        let x = cell_at(s, rw, f2)
+                        block(mut v, text_x + x.to_f32() * cell, y + 1.0, (hi((cell_at(s, rw, max(f2, t2)) - x).to_f32(), 0.0) + tail) * cell, high * z - 2.0, c.accent.with_alpha(0.22), 3.0)
+                    }
+                }
+            }
+        }
+    }
+    let cap = lo(caret.row * 0.80, 34.0 * z)
+    let (px, py) = (text_x + caret.x, top + caret.y + (caret.row - cap) / 2.0)
+    let ca: f32 = (if a.focused { caret.a } else { 0.35 }) * (if e.mode is .Insert { 1.0 } else { 0.55 })
+    block(mut v, px, py, caret.w, cap, c.accent.with_alpha(ca), if e.mode is .Insert { 1.0 } else { 3.0 })
+    if e.is_empty() {
+        ink(mut v, if e.mode is .Insert { "Write something." } else { "Press i to write, : for commands." }, text_x + 8.0 + (if e.mode is .Insert { 0.0 } else { one }), top + (30.0 - 17.0 * 1.3) / 2.0 * z, 17.0 * z, MONO_ITALIC, c.faint)
+    }
+    // The text.
+    for l in first..e.boxes.len() {
+        let b = e.boxes[l]
+        if top + b.y * z > g.low { break }
+        let s = e.lines[l]
+        let (size, high) = size_of(b.kind)
+        let cell = size * a.advance * z
+        let spans = spans_of(s, b.kind)
+        let dim: f32 = if g.dim && (l < lit_from || l > lit_to) { 0.32 } else { 1.0 }
+        for r in 0..b.rows.len() {
+            let rw = b.rows[r]
+            let y = top + (b.y + r.to_f32() * high) * z + (high - size * 1.3) / 2.0 * z
+            let x = rw.x
+            for sp in spans {
+                let (f, t) = (max(sp.from, rw.from), min(sp.to, rw.to))
+                if f >= t { continue }
+                let k = sp.look
+                let face = if k.bold { MONO_BOLD } else if k.italic { MONO_ITALIC } else { MONO }
+                let col = (if k.faint { c.faint } else if k.accent || k.link { c.accent } else if k.code { ui.Color.mix_srgb(c.text, c.accent, 0.35) } else { c.text }).with_alpha(dim)
+                let from_x = x
+                // Characters of other widths each go to their own cell.
+                let i = f
+                let start = f
+                while i < t {
+                    let ch = char_at(s, i)
+                    let n = next_at(s, i)
+                    if ch >= 0x2C0 && !(ch >= 0x2010 && ch <= 0x2026) {
+                        if i > start { ink(mut v, s[start..i], text_x + x.to_f32() * cell - (width(s[start..i]).to_f32() * cell), y, size * z, face, col) }
+                        ink(mut v, s[i..n], text_x + x.to_f32() * cell, y, size * z, face, col)
+                        start = n
+                    }
+                    x += cells_of(ch).to_i64()
+                    i = n
+                }
+                if t > start { ink(mut v, s[start..t], text_x + x.to_f32() * cell - width(s[start..t]).to_f32() * cell, y, size * z, face, col) }
+                if k.strike { block(mut v, text_x + from_x.to_f32() * cell, y + size * 0.72 * z, (x - from_x).to_f32() * cell, 1.0, col, 0.0) }
+            }
+        }
+    }
+}
+
+/// Lines leave softly at both ends.
+priv fn fades(mut v: ui.View<Msg>, c: Inks) {
+    v.col("fades", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
+        v.rect("up", ui.Box { w: .Fill, h: .Fixed(16.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: c.bg, to: c.bg.with_alpha(0.0), vertical: true }) }) })
+        v.rect("down", ui.Box { w: .Fill, h: .Fixed(28.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: c.bg.with_alpha(0.0), to: c.bg, vertical: true }) }) })
+    }
+}
+
+/// A set page with its top left at `x`, `top`, `z` times as large, down to `low`.
+priv fn set_words(mut v: ui.View<Msg>, page: Page, c: Inks, x: f32, top: f32, z: f32, low: f32, al: f32, ground: ui.Color) {
+    for m in page.marks {
+        if top + (m.y + m.h) * z < 0.0 || top + m.y * z > low { continue }
+        let col = (if m.tone is .Panel { ui.Color.mix_srgb(ground, c.text, 0.07) } else { c.of(m.tone) }).with_alpha(al)
+        let r = ui.Rect.new(x + m.x * z, top + m.y * z, m.w * z, hi(m.h * z, 1.0))
+        let _ = v.paint_rect(if m.outline { ui.PaintRect { at: r, fill: ui.Color.clear(), radius: m.radius * z, border_w: hi(1.5 * z, 1.0), border_color: col } } else { ui.PaintRect { at: r, fill: col, radius: m.radius * z } })
+    }
+    for w in page.words {
+        let y = top + w.y * z
+        if y > low || y + w.size * 1.4 * z < 0.0 { continue }
+        let col = c.of(w.tone).with_alpha(al)
+        // From far away words are bars.
+        if w.size * z < 4.0 { block(mut v, x + w.x * z, y + w.size * 0.45 * z, w.w * z, hi(w.size * 0.5 * z, 1.0), col.with_alpha(al * 0.4), 1.0); continue }
+        if w.strike { block(mut v, x + w.x * z, y + w.size * 0.76 * z, w.w * z, 1.0, col, 0.0) }
+        ink(mut v, w.text, x + w.x * z, y, w.size * z, w.face, col)
+    }
+}
+
+priv fn draw_page(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, scroll: f32, part: f32) {
+    let top = TOP - scroll
+    let x = g.page_text_x
+    // It fades in as it arrives.
+    let al = ui.clamp01(part * 1.6 - 0.6)
+    set_words(mut v, a.page, c, x, top, 1.0, a.h, al, c.panel)
+    if a.page.words.len() == 0 && a.page.marks.len() == 0 { ink(mut v, "The page appears here as you write.", x, top + 3.0, 17.0 * a.zoom, SERIF_ITALIC, c.faint.with_alpha(al)) }
+    // Text leaves softly at both ends.
+    v.rect("fade", ui.Box { w: .Fill, h: .Fixed(TOP - 14.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: c.panel, to: c.panel.with_alpha(0.0), vertical: true }) }) })
+}
+
+priv fn draw_foot(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, toast: f32) {
+    let y: f32 = 12.0
+    let narrow = a.w < 760.0
+    let end = if a.split && !narrow && !a.desk.shown { a.w - g.page_w } else { a.w }
+    if a.search is .Some(q) {
+        let lead = if a.ed.back { "?" } else { "/" }
+        ink(mut v, lead, 24.0, y - 2.0, 15.0, MONO, c.accent)
+        ink(mut v, q, 24.0 + 15.0 * a.advance * 1.6, y - 2.0, 15.0, MONO, c.text)
+        block(mut v, 24.0 + 15.0 * a.advance * (1.6 + width(q).to_f32()) + 1.0, y - 2.0, 2.0, 19.0, c.accent, 1.0)
+        return
+    }
+    if a.split && narrow && !a.desk.shown { return }
+    if a.desk.shown && !a.desk.writing {
+        ink(mut v, "board", 24.0, y, 12.5, MONO, c.muted)
+        let far = "${(a.desk.zoom * 100.0 + 0.5).to_u64()}%"
+        ink(mut v, far, a.w - 24.0 - width(far).to_f32() * 12.5 * a.advance, y, 12.5, MONO, c.faint)
+        return
+    }
+    let mode: str = match a.ed.mode { .Normal => "normal", .Insert => "insert", .Visual => "select", .VisualLine => "select lines" }
+    ink(mut v, mode, 24.0, y, 12.5, MONO, if a.ed.mode is .Insert { c.faint } else { c.muted })
+    let count = if a.words == 1 { "1 word" } else { "${a.words} words" }
+    let count_w = width(count).to_f32() * 12.5 * a.advance
+    ink(mut v, count, end - 24.0 - count_w, y, 12.5, MONO, c.faint)
+    if a.unsaved() { block(mut v, end - 24.0 - count_w - 15.0, y + 6.0, 5.0, 5.0, c.faint, 2.5) }
+    if toast > 0.01 && !a.desk.shown {
+        let tw = width(a.toast).to_f32() * 12.5 * a.advance
+        ink(mut v, a.toast, (end - tw) / 2.0, y + (1.0 - toast) * 6.0, 12.5, MONO, c.muted.with_alpha(ui.clamp01(toast)))
+    }
+}
+
+priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
+    let (x, y, w) = a.launch_place()
+    let l = a.launch
+    let n = min(SHOWN, l.found.len())
+    let rows = v.spring("rows", max(1, n).to_f32(), motion.SETTLE)
+    let sel = v.spring("sel", l.sel.to_f32(), motion.SNAP)
+    let top = v.spring("top", l.top.to_f32(), motion.SNAP)
+    let h = FIELD_H + 12.0 + rows * ENTRY_H
+    let shown = ui.clamp01(open * 1.7)
+    // What lies behind steps back.
+    v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c.bg.with_alpha(0.45 * shown)) }) })
+    let paper = c.bg.r > 0.5
+    let face = ui.Color.mix_srgb(c.panel, if paper { rgb(0xffffff) } else { c.text }, if paper { 0.75 } else { 0.04 })
+    let st = ui.Style {
+        bg: .Some(face), radius: 14.0, clip_children: true, border_w: 1.0, border: .Some(c.text.with_alpha(0.09))
+        shadow_blur: 48.0, shadow_dy: 18.0, shadow_alpha: if paper { 0.16 } else { 0.42 }
+        opacity: shown, group_opacity: true, scale: 0.96 + 0.04 * open, anchor_x: 0.5, anchor_y: 0.0
+    }
+    at(mut v, "launch", ui.Rect.new(x, y - 16.0 * (1.0 - open), w, h), st) { mut v =>
+        // The bar that marks the chosen entry glides from one to the next.
+        if n > 0 { block(mut v, 8.0, FIELD_H + 6.0 + (sel - top) * ENTRY_H, w - 16.0, ENTRY_H, c.accent.with_alpha(0.16), 9.0) }
+        block(mut v, 0.0, FIELD_H - 1.0, w, 1.0, c.text.with_alpha(0.07), 0.0)
+        let big = ui.Font.sized(17.0, ui.FACE_REGULAR)
+        let lead = if l.list is .Commands { ">" } else { "" }
+        if l.list is .Commands { ink(mut v, lead, 22.0, 17.0, 16.0, MONO, c.accent) }
+        let tx: f32 = if l.list is .Commands { 42.0 } else { 22.0 }
+        let qw = v.measure_text(l.query, big)
+        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
+        else { ink(mut v, l.query, tx, 16.0, 17.0, ui.FACE_REGULAR, c.text) }
+        block(mut v, tx + qw + 1.0, 17.0, 2.0, 22.0, c.accent.with_alpha(if a.lit { 1.0 } else { 0.0 }), 1.0)
+        if l.found.len() == 0 { ink(mut v, if l.list is .Commands { "No command like that" } else { "Nothing like that" }, 22.0, FIELD_H + 16.0, 14.5, ui.FACE_REGULAR, c.muted) }
+        let first = less(top.to_u64(), 0)
+        for i in first..min(l.found.len(), first + SHOWN + 1) {
+            let e = l.found[i]
+            let place = i.to_f32() - top
+            let ey = FIELD_H + 6.0 + place * ENTRY_H
+            if ey < FIELD_H - ENTRY_H { continue }
+            // Entries come in one after the other, and leave together.
+            let come = if a.open { ui.clamp01(open * 1.9 - place * 0.10) } else { 1.0 }
+            // Entries that scroll under the field fade before they reach it.
+            let edge = ui.clamp01(1.0 + place)
+            let al = come * edge
+            let dy = (1.0 - come) * 8.0
+            let f = ui.Font.sized(14.5, ui.FACE_REGULAR)
+            let hint_w = if e.hint.len() > 0 { v.measure_text(e.hint, ui.Font.sized(12.0, ui.FACE_REGULAR)) } else { 0.0 }
+            let title = fitted(mut v, e.title, f, w - 60.0 - hint_w)
+            ink(mut v, title, 22.0, ey + 10.0 + dy, 14.5, ui.FACE_REGULAR, (if i == l.sel { c.text } else { ui.Color.mix_srgb(c.text, c.muted, 0.35) }).with_alpha(al))
+            if a.is_on(e.cmd) { block(mut v, 22.0 + v.measure_text(title, f) + 10.0, ey + 18.0 + dy, 5.0, 5.0, c.accent.with_alpha(al), 2.5) }
+            // The letters that were typed, underlined.
+            for h in e.hits {
+                if h >= title.len() || !title.is_char_boundary(h) { continue }
+                let end = next_at(title, h)
+                let from = v.measure_text(title[0..h], f)
+                let to = v.measure_text(title[0..end], f)
+                block(mut v, 22.0 + from, ey + 29.0 + dy, to - from, 1.5, c.accent.with_alpha(al), 0.75)
+            }
+            if e.hint.len() > 0 { ink(mut v, e.hint, w - 22.0 - hint_w, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, c.muted.with_alpha(al)) }
+        }
+    }
+}
+
+/// A title cut to `room` with an ellipsis.
+priv fn fitted(mut v: ui.View<Msg>, s: str, f: ui.Font, room: f32) -> str {
+    if v.measure_text(s, f) <= room { return s.clone() }
+    let n = s.floor_char_boundary(min(s.len(), (room / 7.5).to_u64()))
+    "${s[0..n].trim()}…"
+}

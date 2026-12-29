@@ -1,0 +1,148 @@
+/// The sound of the keys: a damped switch on a heavy plate, made from noise and a few dying tones when the app starts.
+namespace calm
+
+extern service Native {
+    fn sound_open() -> i32 = "calm_sound_open"
+    fn sound_close() = "calm_sound_close"
+    fn sound_load(slot: u32, pcm: [f32]) = "calm_sound_load"
+    fn sound_play(slot: u32, gain: f32, pan: f32, rate: f32) = "calm_sound_play"
+    fn folder(which: u32, mut out: [u8]) -> u64 = "calm_folder"
+    fn open(target: [u8]) = "calm_open"
+    fn image_open(path: [u8], most: u32, mut w: u32, mut h: u32) -> i32 = "calm_image_open"
+    fn image_pixels(mut out: [u8]) -> i32 = "calm_image_pixels"
+    fn clip_picture(to: [u8], mut files: [u8]) -> u64 = "calm_clip_picture"
+    fn pick_picture(mut out: [u8]) -> u64 = "calm_pick_picture"
+    fn film_open(cmd: [u8]) -> i32 = "calm_film_open"
+    fn film_frame(px: [u8], times: u32) = "calm_film_frame"
+    fn film_close() = "calm_film_close"
+    fn drops_begin() -> i32 = "calm_drops_begin"
+    fn drops_take(mut out: [u8], mut x: f32, mut y: f32) -> u64 = "calm_drops_take"
+}
+
+/// The key a character is on: letters know their row, as every row sounds a little different.
+pub fn tap_of(c: u32) -> Tap {
+    if c == ' ' { return .Space }
+    if c == K_ENTER { return .Enter }
+    if c == K_BS || c == K_DEL { return .Back }
+    let s = char_str(c)
+    if s.len() == 0 { return .Letter(4) }
+    for r in [(0u64, "1234567890-=!@#$$%^&*()_+`~"), (1, "qwertyuiop[]QWERTYUIOP{}"), (2, "asdfghjkl;'ASDFGHJKL:\""), (3, "zxcvbnm,./ZXCVBNM<>?")] { if r.1.contains(s) { return .Letter(r.0) } }
+    .Letter(4)
+}
+
+/// A keyboard to type on. `dir` is its folder in sounds/; the ones without are made here.
+pub struct Voice { pub name: str, pub about: str, pub dir: str }
+pub fn voices() -> Vec<Voice> {
+    [
+        Voice { name: "Off", about: "silence", dir: "" }
+        Voice { name: "Cream", about: "soft, smooth", dir: "cream" }
+        Voice { name: "Topre", about: "rounded, quiet", dir: "topre" }
+        Voice { name: "Brown", about: "the everyday one", dir: "mxbrown" }
+        Voice { name: "Holy Panda", about: "deep, full", dir: "holypanda" }
+        Voice { name: "Box Navy", about: "loud and clicky", dir: "boxnavy" }
+        Voice { name: "Bongos", about: "the first one", dir: "" }
+    ]
+}
+priv const BONGOS: u64 = 6
+/// Where a voice's recordings are in the mixer.
+priv fn slot_of(voice: u64) -> u64 { voice * 40 }
+
+/// The samples of a 16-bit mono WAV file.
+pub fn wav_samples(b: Vec<u8>) -> Vec<f32> {
+    let at: u64 = 12
+    while at + 8 <= b.len() {
+        let n = b[at + 4].to_u64() + b[at + 5].to_u64() * 256 + b[at + 6].to_u64() * 65536 + b[at + 7].to_u64() * 16777216
+        if b[at] == 'd' && b[at + 1] == 'a' && b[at + 2] == 't' && b[at + 3] == 'a' {
+            let out: Vec<f32> = []
+            let i = at + 8
+            while i + 1 < min(b.len(), at + 8 + n) {
+                let v = b[i].to_i64() + b[i + 1].to_i64() * 256
+                out.push((if v > 32767 { v - 65536 } else { v }).to_f32() / 32768.0)
+                i += 2
+            }
+            return out
+        }
+        at += 8 + n + n % 2
+    }
+    []
+}
+
+/// Plays a key. `spin` picks a take and varies it, so no two are alike.
+pub fn play_tap(voice: u64, t: Tap, volume: u64, mut spin: u64) needs { Native } {
+    if voice == 0 { return }
+    let bent = chance(mut spin)
+    if voice == BONGOS {
+        let take = ((chance(mut spin) + 1.0) * 0.5 * TAKES.to_f32()).to_u64() % TAKES
+        Native.sound_play((slot_of(voice) + t.index() * TAKES + take).to_u32(), 0.10 * volume.to_f32() * (1.0 + 0.16 * bent), 0.14 * chance(mut spin), 1.0 + 0.03 * chance(mut spin))
+        return
+    }
+    let file: u64 = match t { .Letter(r) => r, .Space => 5, .Enter => 6, .Back => 7, .Release => 8 }
+    Native.sound_play((slot_of(voice) + file).to_u32(), 0.22 * volume.to_f32() * (1.0 + 0.14 * bent), 0.12 * chance(mut spin), 1.0 + 0.025 * chance(mut spin))
+}
+
+pub const TAKES: u64 = 8
+@derive(Copy, Eq) pub enum Tap { Letter(u64), Space, Enter, Back, Release }
+pub fn Tap.index(t: Tap) -> u64 { match t { .Letter(_) => 0, .Space => 1, .Enter => 2, .Back => 3, .Release => 4 } }
+
+/// -1 to 1.
+pub fn chance(mut seed: u64) -> f32 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    ((seed >> 40) % 65536).to_f32() / 32768.0 - 1.0
+}
+
+/// One take of one kind of key, 48 kHz.
+pub fn tap_sound(kind: Tap, take: u64) -> Vec<f32> {
+    let seed = take * 977 + kind.index() * 131 + 17
+    for _ in 0..8 { let _ = chance(mut seed) }
+    // Low body, plate, cap; how long; how much of the soft contact noise; how loud.
+    let (body, plate, cap, len, air, gain): (f32, f32, f32, f32, f32, f32) = match kind {
+        .Letter(_) => (228.0, 545.0, 1720.0, 0.024, 1.30, 0.42)
+        .Space => (148.0, 352.0, 1120.0, 0.038, 1.00, 0.52)
+        .Enter => (170.0, 410.0, 1290.0, 0.034, 1.20, 0.50)
+        .Back => (204.0, 492.0, 1510.0, 0.027, 1.20, 0.44)
+        .Release => (395.0, 960.0, 2350.0, 0.010, 1.20, 0.14)
+    }
+    let off = 1.0 + 0.045 * chance(mut seed)
+    let tones: [f32; 4] = [body * off, plate * off * (1.0 + 0.02 * chance(mut seed)), plate * 1.63 * off, cap * off]
+    let loud: [f32; 4] = [0.72, 0.74, 0.34, 0.24]
+    let fade: [f32; 4] = [len, len * 0.55, len * 0.38, len * 0.22]
+    let n = (len * 6.0 * 48000.0).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let (l1, l2, h): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    // The key reaches the plate a moment after the finger does.
+    let land: f32 = if kind is .Release { 0.0 } else { 0.0045 + 0.001 * chance(mut seed) }
+    for i in 0..n {
+        let t = i.to_f32() / 48000.0
+        let s: f32 = 0.0
+        let u = t - land
+        if u > 0.0 {
+            let rise = if u < 0.0012 { u / 0.0012 } else { 1.0 }
+            for k in 0..4 { s += std.f32.sin(6.2831853 * tones[k] * u) * loud[k] * std.f32.exp(0.0 - u / fade[k]) * rise }
+        }
+        // Contact noise, twice: finger on cap, cap on plate. Two low-pass steps keep it felt rather than heard.
+        let puff = 0.35 * std.f32.exp(0.0 - t / 0.0016) + (if u > 0.0 { std.f32.exp(0.0 - u / 0.0050) } else { 0.0 })
+        let noise = chance(mut seed) * puff * air
+        l1 += (noise - l1) * 0.20
+        l2 += (l1 - l2) * 0.20
+        h += (l2 - h) * 0.03
+        s += (l2 - h) * 2.2
+        let tail = (n - i).to_f32() / (n.to_f32() * 0.25)
+        out.push(s * gain * (if tail < 1.0 { tail } else { 1.0 }))
+    }
+    out
+}
+
+pub fn load_voice(voice: u64, folder: str) needs { Native, std.sys.Fs } {
+    let v = voices()[voice].dir.clone()
+    if v.len() > 0 {
+        let names = ["press-GENERIC_R0", "press-GENERIC_R1", "press-GENERIC_R2", "press-GENERIC_R3", "press-GENERIC_R4", "press-SPACE", "press-ENTER", "press-BACKSPACE", "release-GENERIC"]
+        for i in 0..names.len() {
+            let pcm = wav_samples(std.sys.Fs.read("$folder/$v/${names[i]}.wav") ?? [])
+            if pcm.len() > 1 { Native.sound_load((slot_of(voice) + i).to_u32(), pcm) }
+        }
+    }
+    if voice != BONGOS { return }
+    for kind in [Tap.Letter(0), Tap.Space, Tap.Enter, Tap.Back, Tap.Release] {
+        for t in 0..TAKES { let pcm = tap_sound(kind, t); Native.sound_load((slot_of(voice) + kind.index() * TAKES + t).to_u32(), pcm) }
+    }
+}

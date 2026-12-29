@@ -1,0 +1,174 @@
+namespace calm
+
+fn has(a: App, want: str) -> bool {
+    for o in a.out { match o { .Save => if want == "save" { return true }, .Load(p) => if want == "load $p" { return true }, .Copy(s) => if want == "copy $s" { return true }, .Quit => if want == "quit" { return true }, _ => {} } }
+    false
+}
+fn taps(a: App) -> u64 { let n: u64 = 0; for o in a.out { if o is .Tap(t) { if !(t is .Release) { n += 1 } } }; n }
+
+test "writing, commands and searching through the app" {
+    let a = App.new()
+    play_keys(mut a, "hello the world<esc>:")
+    assert a.open
+    play_keys(mut a, "paper<cr>")
+    assert a.theme is .Paper
+    assert !a.open
+    play_keys(mut a, "0/wor<cr>")
+    assert a.ed.cur.col == 10
+    play_keys(mut a, ":wq<cr>")
+    assert has(a, "quit")
+    assert a.ed.text() == "hello the world"
+    play_keys(mut a, "yy")
+    assert has(a, "copy hello the world\n")
+}
+
+test "a held key sounds once" {
+    let a = App.new()
+    for _ in 0..5 { a.update(.Typed("a")) }
+    a.update(.Released)
+    a.update(.Typed("a"))
+    assert taps(a) == 2
+    assert a.ed.text() == "aaaaaa"
+}
+
+test "the caret stays in view" {
+    let a = App.new()
+    for i in 0..80 { play_keys(mut a, "line $i<cr>") }
+    let g = a.place()
+    let (_, y, row, _) = a.caret()
+    assert y - a.scroll >= 0.0
+    assert y + row - a.scroll <= g.view_h
+    play_keys(mut a, "<esc>gg")
+    assert a.scroll == 0.0
+    a.update(.Wheel { x: 10.0, dy: 300.0 })
+    assert a.scroll == 300.0
+}
+
+test "clicking and dragging" {
+    let a = App.new()
+    play_keys(mut a, "one two<cr>three<esc>")
+    let g = a.place()
+    a.update(.Down { x: g.text_x + g.cell * 4.4, y: g.top + 15.0, clicks: 1 })
+    assert a.ed.cur == Pos { line: 0, col: 4 }
+    a.update(.Move { x: g.text_x + g.cell * 6.4, y: g.top + 15.0 })
+    a.update(.Lift)
+    play_keys(mut a, "d")
+    assert a.ed.text() == "one \nthree"
+}
+
+fn mouse(mut a: App, path: Vec<(f32, f32)>) {
+    a.update(.Down { x: path[0].0, y: path[0].1, clicks: 1 })
+    for p in path { a.update(.Move { x: p.0, y: p.1 }) }
+    a.update(.Lift)
+}
+
+test "blocks: write, move, undo, delete" {
+    let a = App.new()
+    play_keys(mut a, "# Note<esc><c- >")
+    assert a.desk.shown
+    a.desk.x = 0.0; a.desk.y = 0.0; a.desk.zoom = 1.0
+    a.update(.Down { x: 200.0, y: 600.0, clicks: 2 })
+    assert a.desk.writing
+    play_keys(mut a, "a thought<esc><esc>")
+    assert !a.desk.writing
+    assert a.desk.board.blocks.len() == 2
+    assert a.desk.board.blocks[1].text == "a thought"
+    let x = a.desk.board.blocks[1].x
+    mouse(mut a, [(220.0, 610.0), (240.0, 610.0), (320.0, 610.0)])
+    assert a.desk.board.blocks[1].x == x + 100.0
+    play_keys(mut a, "u")
+    assert a.desk.board.blocks[1].x == x
+    play_keys(mut a, "<c-a>x")
+    assert a.desk.board.blocks.len() == 1
+    assert a.ed.text() == ""
+    play_keys(mut a, "u")
+    assert a.desk.board.blocks.len() == 2
+    assert a.ed.text() == "# Note"
+    // Back on the page the note is as it was.
+    play_keys(mut a, "<c- >")
+    assert !a.desk.shown
+    assert a.ed.text() == "# Note"
+}
+
+test "ink stays on its picture, and survives the disk" {
+    let a = App.new()
+    play_keys(mut a, "<esc><c- >")
+    a.desk.x = 0.0; a.desk.y = 0.0; a.desk.zoom = 1.0
+    a.add_picture("p.png", 400.0, 200.0, 0.0, 0.0)
+    play_keys(mut a, "3")
+    let (cx, cy) = (a.w / 2.0, a.h / 2.0)
+    mouse(mut a, [(cx + 100.0, cy + 50.0), (cx + 150.0, cy + 60.0), (cx + 200.0, cy + 50.0)])
+    let i = a.desk.board.blocks.len() - 1
+    assert a.desk.board.blocks[i].ink.len() == 1
+    a.desk.board.blocks[i].resize(200.0)
+    let k = a.desk.board.blocks[i].clone()
+    assert k.h == 100.0
+    assert k.ink[0].pts[0].0 * k.unit() == 50.0
+    // A line on the bare board is a drawing of its own; a near one joins it.
+    mouse(mut a, [(cx - 300.0, cy + 250.0), (cx - 250.0, cy + 260.0)])
+    mouse(mut a, [(cx - 290.0, cy + 270.0), (cx - 250.0, cy + 280.0)])
+    assert a.desk.board.blocks.len() == 3
+    assert a.desk.board.blocks[2].ink.len() == 2
+    assert (a.desk.board.blocks[2].x - (0.0 - 301.8)).abs() < 0.2
+    let back = board_from(a.desk.board.saved(), "x")
+    assert back.blocks.len() == 3
+    assert back.blocks[1].ink[0].pts.len() == k.ink[0].pts.len()
+    assert back.blocks[2].ink.len() == 2
+    // The eraser takes whole lines, and the drawing when none is left.
+    play_keys(mut a, "5")
+    mouse(mut a, [(cx - 270.0, cy + 230.0), (cx - 270.0, cy + 300.0), (cx - 270.0, cy + 276.0), (cx - 270.0, cy + 256.0)])
+    assert a.desk.board.blocks.len() == 2
+}
+
+test "tidying keeps the order and leaves nothing on top of anything" {
+    let b = Board.of("x")
+    b.blocks[0].w = 300.0
+    for i in 0..7u64 { let _ = b.add(Block { id: 0, what: .Picture, x: ((i * 173) % 700).to_f32(), y: ((i * 311) % 500).to_f32(), w: 200.0 + i.to_f32() * 20.0, h: 150.0, base: 200.0, file: "a" }) }
+    let hs: Vec<f32> = Vec.filled(8, 150.0)
+    b.tidy(hs)
+    for i in 0..8u64 { for j in 0..i {
+        let p = b.blocks[i].clone()
+        let q = b.blocks[j].clone()
+        assert p.x >= q.x + q.w || q.x >= p.x + p.w || p.y >= q.y + 150.0 || q.y >= p.y + 150.0
+    } }
+}
+
+test "what is typed while a note loads goes to the new one" {
+    let a = App.new()
+    play_keys(mut a, "old<esc><c-n>new")
+    assert a.ed.text() == "old"
+    assert a.later.len() == 3
+}
+
+test "typing sounds can be chosen and turned off" {
+    let a = App.new()
+    play_keys(mut a, "<esc>:sounds<cr>")
+    assert a.open
+    assert a.voice() == 1
+    play_keys(mut a, "<down><down>")
+    assert a.voice() == 3
+    play_keys(mut a, "<cr>")
+    assert a.sound == 3
+    play_keys(mut a, "<c-m>")
+    assert a.sound == 0
+    play_keys(mut a, "<c-m>")
+    assert a.sound == 3
+}
+
+test "a block's past stays its own" {
+    let a = App.new()
+    play_keys(mut a, "<esc><c- >")
+    a.new_text(0.0, 0.0, 300.0)
+    play_keys(mut a, "same<esc><esc>")
+    a.new_text(0.0, 300.0, 300.0)
+    play_keys(mut a, "same<esc><esc>")
+    let first = a.desk.board.blocks[0].id
+    a.start_writing(first)
+    play_keys(mut a, "<esc>u")
+    assert a.ed.text() == "same"
+    // Looking away in the middle of a drag lets go.
+    play_keys(mut a, "<esc>")
+    a.update(.Down { x: 500.0, y: 300.0, clicks: 1 })
+    a.update(.Size { w: a.w, h: a.h, focused: false })
+    assert a.desk.act is .None
+}

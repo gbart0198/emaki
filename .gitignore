@@ -1,0 +1,8 @@
+/calm.exe
+/dist/
+/shots/out*/
+*.pdb
+*.lib
+*.obj
+/film/out/
+/film/sheet.png

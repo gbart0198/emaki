@@ -1,0 +1,113 @@
+wait 2300
+title
+wait 900
+type # A night walk¶¶
+wait 150
+type Four pictures, one road. **Who is walking**, and *why at night?*¶¶
+type - look at them side by side¶
+type write a line under each
+wait 350
+keys <esc>
+say markdown, with vim's keys
+wait 1500
+keys <c-e>
+say one key shows it set
+wait 2200
+keys <c-e>
+wait 700
+say everything else is a few letters away
+keys :
+wait 700
+type the
+wait 450
+keys <down>
+wait 380
+keys <cr>
+wait 1300
+keys :
+wait 250
+type dusk
+wait 200
+keys <cr>
+wait 700
+say real keyboards to type on, or none
+keys :
+wait 220
+type sounds
+keys <cr>
+wait 500
+keys <down>
+wait 260
+keys <down>
+wait 260
+keys <down>
+wait 420
+keys <cr>
+wait 700
+say step back, and the note is a block on a board
+keys <c- >
+wait 1500
+keys -
+keys -
+move 10 -40,300
+hold bridge.jpg
+say drop pictures in
+move 650 215,170
+hold
+keys <drop film/pictures/bridge-0.jpg 215 170>
+move 380 1320,260
+hold rain.jpg
+move 560 1050,205
+hold
+keys <drop film/pictures/rain-0.jpg 1050 205>
+move 380 1320,560
+hold snow.jpg
+move 560 985,520
+hold
+keys <drop film/pictures/snow-0.jpg 985 520>
+move 420 -30,560
+hold wave.jpg
+move 560 265,505
+hold
+keys <drop film/pictures/wave-0.jpg 265 505>
+wait 700
+say tidy up when it gets wild
+keys <c-g>
+wait 1700
+say write anywhere
+move 520 866,352
+double
+wait 350
+type The snow takes the sound away. She hears the bridge *before* she sees it.
+wait 250
+keys <esc>
+keys <esc>
+wait 300
+say draw on anything
+keys 3
+move 420 520,520
+down
+path 760 520,520 528,488 560,480 592,500 596,540 566,566 530,556 516,526 524,494
+up
+move 220 604,512
+down
+path 480 604,512 680,470 760,430 834,404
+up
+move 160 812,398
+down
+path 260 812,398 824,400 837,403 828,413 820,424
+up
+wait 200
+keys 4
+move 420 980,165
+down
+path 520 980,165 1010,164 1050,165 1080,163
+up
+wait 350
+keys v
+move 500 1180,560
+wait 500
+say
+wait 500
+title Calm Notes/write, draw, think
+wait 2800

@@ -1,0 +1,222 @@
+/// The board: a wide sheet with blocks on it. A block is writing, a picture or a drawing, and any block can be drawn on.
+namespace calm
+
+@derive(Copy, Eq) pub enum What { Text, Picture, Ink }
+
+/// A line of the marker or the highlighter: points from the block's corner, at the width the block had at first.
+pub struct Stroke { pub pts: Vec<(f32, f32)>, pub color: u64, pub wide: bool }
+
+pub struct Block {
+    pub id: u64, pub what: What, pub x: f32, pub y: f32, pub w: f32
+    /// The height of pictures and drawings. Writing is as high as it is long.
+    pub h: f32 = 0.0
+    /// The width the ink was drawn at. A picture made larger takes its ink along.
+    pub base: f32
+    pub text: str = "", pub file: str = "", pub ink: Vec<Stroke> = []
+}
+pub fn Block.unit(b: Block) -> f32 { if b.what is .Text || b.base < 1.0 { 1.0 } else { b.w / b.base } }
+
+/// The note itself is the first block, and always there.
+pub const MAIN: u64 = 1
+pub const MAIN_W: f32 = 560.0
+pub const CARD_W: f32 = 380.0
+pub const PAD_X: f32 = 36.0
+pub const PAD_Y: f32 = 24.0
+
+pub struct Board { pub blocks: Vec<Block>, pub next: u64 = 2 }
+pub fn Board.of(text: str) -> Board { Board { blocks: [Block { id: MAIN, what: .Text, x: 0.0, y: 0.0, w: MAIN_W, base: MAIN_W, text: text.clone() }] } }
+
+pub fn Board.at(b: Board, id: u64) -> Option<u64> { b.blocks.find_index { q => q.id == id } }
+/// Whether there is more than the note.
+pub fn Board.used(b: Board) -> bool { b.blocks.len() > 1 || (b.blocks.len() == 1 && b.blocks[0].ink.len() > 0) }
+
+pub fn Board.add(mut b: Board, move n: Block) -> u64 {
+    let id = b.next
+    b.next += 1
+    n.id = id
+    b.blocks.push(move n)
+    id
+}
+
+/// How far a point is from a line of points.
+priv fn distance(pts: Vec<(f32, f32)>, x: f32, y: f32) -> f32 {
+    let best: f32 = 1000000.0
+    for i in 0..pts.len() {
+        let a = pts[i]
+        let b = pts[min(i + 1, pts.len() - 1)]
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+        let len = dx * dx + dy * dy
+        let t = if len > 0.0 { hi(lo(((x - a.0) * dx + (y - a.1) * dy) / len, 1.0), 0.0) } else { 0.0 }
+        let (ex, ey) = (x - a.0 - t * dx, y - a.1 - t * dy)
+        best = lo(best, std.f32.sqrt(ex * ex + ey * ey))
+    }
+    best
+}
+
+pub fn stroke_width(wide: bool) -> f32 { if wide { 22.0 } else { 3.6 } }
+
+/// Takes away the lines that pass within `reach` of a point of the board. Drawings without lines go too.
+pub fn Board.erase(mut b: Board, x: f32, y: f32, reach: f32) -> bool {
+    let gone = false
+    for k in mut b.blocks {
+        let u = k.unit()
+        let (px, py) = ((x - k.x) / u, (y - k.y) / u)
+        let before = k.ink.len()
+        k.ink.retain { s => distance(s.pts, px, py) > reach / u + stroke_width(s.wide) / 2.0 }
+        if k.ink.len() != before { gone = true }
+    }
+    b.blocks.retain { k => !(k.what is .Ink) || k.ink.len() > 0 }
+    gone
+}
+
+pub fn Block.stroke(mut k: Block, x: f32, y: f32, color: u64, wide: bool) {
+    let u = k.unit()
+    k.ink.push(Stroke { pts: [((x - k.x) / u, (y - k.y) / u)], color, wide })
+}
+pub fn Block.stroke_to(mut k: Block, x: f32, y: f32, least: f32) {
+    let u = k.unit()
+    let n = k.ink.len()
+    if n == 0 { return }
+    let p = ((x - k.x) / u, (y - k.y) / u)
+    let q = k.ink[n - 1].pts[k.ink[n - 1].pts.len() - 1]
+    if (p.0 - q.0).abs() + (p.1 - q.1).abs() >= least / u { k.ink[n - 1].pts.push(p) }
+}
+/// Rounds the last line, and fits a drawing's box around its lines.
+pub fn Block.stroke_done(mut k: Block) {
+    let n = k.ink.len()
+    if n == 0 { return }
+    let smooth = rounded(rounded(k.ink[n - 1].pts))
+    k.ink[n - 1].pts = smooth
+    if !(k.what is .Ink) { return }
+    let u = k.unit()
+    let (x0, y0, x1, y1): (f32, f32, f32, f32) = (1000000.0, 1000000.0, -1000000.0, -1000000.0)
+    for s in k.ink {
+        let r = stroke_width(s.wide) / 2.0
+        for p in s.pts { x0 = lo(x0, p.0 - r); y0 = lo(y0, p.1 - r); x1 = hi(x1, p.0 + r); y1 = hi(y1, p.1 + r) }
+    }
+    for s in mut k.ink { for p in mut s.pts { p = (p.0 - x0, p.1 - y0) } }
+    k.x += x0 * u
+    k.y += y0 * u
+    k.base = x1 - x0
+    k.w = k.base * u
+    k.h = (y1 - y0) * u
+}
+/// Cuts every corner once.
+priv fn rounded(p: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    if p.len() < 3 || p.len() > 1500 { return p.clone() }
+    let out: Vec<(f32, f32)> = [p[0]]
+    for i in 0..p.len() - 1 {
+        let (a, b) = (p[i], p[i + 1])
+        out.push((a.0 * 0.75 + b.0 * 0.25, a.1 * 0.75 + b.1 * 0.25))
+        out.push((a.0 * 0.25 + b.0 * 0.75, a.1 * 0.25 + b.1 * 0.75))
+    }
+    out.push(p[p.len() - 1])
+    out
+}
+
+pub fn Block.resize(mut k: Block, w: f32) {
+    let to = hi(w, if k.what is .Text { 180.0 } else { 40.0 })
+    if !(k.what is .Text) { k.h = k.h * to / k.w } else { k.base = to }
+    k.w = to
+}
+
+/// Puts writing and pictures in even rows, in the order they are read now. Drawings go along with the block they lie on.
+pub fn Board.tidy(mut b: Board, hs: Vec<f32>) {
+    let order: Vec<(f32, f32, u64)> = []
+    let tall: f32 = 0.0
+    for i in 0..b.blocks.len() {
+        let k = b.blocks[i]
+        if k.what is .Ink || hs[i] <= 0.0 { continue }
+        order.push((k.y, k.x, i))
+        tall += hs[i]
+    }
+    let n = order.len()
+    if n == 0 { return }
+    // What starts at about the same height is one row.
+    let band = lo(tall / n.to_f32() * 0.5, 160.0)
+    order.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+    let from: u64 = 0
+    for i in 1..n + 1 {
+        if i < n && order[i].0 - order[from].0 <= band { continue }
+        for k in from..i { order[k].0 = order[from].0 }
+        from = i
+    }
+    order.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else if p.1 < q.1 { .Less } else if p.1 > q.1 { .Greater } else { .Equal } }
+    let left = b.blocks[order[0].2].x
+    let top = b.blocks[order[0].2].y
+    for o in order { left = lo(left, b.blocks[o.2].x); top = lo(top, b.blocks[o.2].y) }
+    // As wide as three middling blocks, or the widest one.
+    let (sum, most): (f32, f32) = (0.0, 0.0)
+    for o in order { sum += b.blocks[o.2].w; most = hi(most, b.blocks[o.2].w) }
+    let room = hi(most, sum / n.to_f32() * 3.4 + 72.0)
+    let (x, y, row) = (left, top, 0.0f32)
+    let moved: Vec<(u64, f32, f32)> = []
+    for o in order {
+        let w = b.blocks[o.2].w
+        if x > left && x + w > left + room { x = left; y += row + 36.0; row = 0.0 }
+        moved.push((o.2, x - b.blocks[o.2].x, y - b.blocks[o.2].y))
+        x += w + 36.0
+        row = hi(row, hs[o.2])
+    }
+    for i in 0..b.blocks.len() {
+        if !(b.blocks[i].what is .Ink) { continue }
+        let (cx, cy) = (b.blocks[i].x + b.blocks[i].w / 2.0, b.blocks[i].y + b.blocks[i].h / 2.0)
+        for m in moved {
+            let k = b.blocks[m.0]
+            if cx > k.x - 30.0 && cx < k.x + k.w + 30.0 && cy > k.y - 30.0 && cy < k.y + hs[m.0] + 30.0 {
+                let (dx, dy) = (m.1, m.2)
+                b.blocks[i].x += dx
+                b.blocks[i].y += dy
+                break
+            }
+        }
+    }
+    for m in moved { b.blocks[m.0].x += m.1; b.blocks[m.0].y += m.2 }
+}
+
+// On disk
+
+@derive(std.Json) pub struct SavedInk { pub color: u64, pub wide: bool, pub points: Vec<i64> }
+@derive(std.Json) pub struct SavedBlock { pub kind: str, pub x: i64, pub y: i64, pub w: i64, pub h: i64, pub base: i64, pub text: str = "", pub file: str = "", pub ink: Vec<SavedInk> = [] }
+@derive(std.Json) pub struct SavedBoard { pub shown: bool, pub x: i64, pub y: i64, pub zoom: i64, pub blocks: Vec<SavedBlock> }
+
+pub fn tenths(v: f32) -> i64 { std.f32.round(v * 10.0).to_i64() }
+
+pub fn Board.saved(b: Board) -> Vec<SavedBlock> {
+    let out: Vec<SavedBlock> = []
+    for k in b.blocks {
+        let ink: Vec<SavedInk> = []
+        for s in k.ink {
+            let points: Vec<i64> = []
+            for p in s.pts { points.push(tenths(p.0)); points.push(tenths(p.1)) }
+            ink.push(SavedInk { color: s.color, wide: s.wide, points })
+        }
+        // The note's own words are in the note.
+        let kind: str = if k.id == MAIN { "note" } else { match k.what { .Text => "text", .Picture => "picture", .Ink => "ink" } }
+        out.push(SavedBlock { kind, x: tenths(k.x), y: tenths(k.y), w: tenths(k.w), h: tenths(k.h), base: tenths(k.base), text: if k.id == MAIN { "" } else { k.text.clone() }, file: k.file.clone(), ink })
+    }
+    out
+}
+
+priv fn points(v: i64) -> f32 { v.to_f32() / 10.0 }
+
+pub fn board_from(saved: Vec<SavedBlock>, note: str) -> Board {
+    let b = Board { blocks: [] }
+    let seen = false
+    for s in saved {
+        let ink: Vec<Stroke> = []
+        for i in s.ink {
+            let pts: Vec<(f32, f32)> = []
+            for j in 0..i.points.len() / 2 { pts.push((points(i.points[j * 2]), points(i.points[j * 2 + 1]))) }
+            if pts.len() > 0 { ink.push(Stroke { pts, color: i.color, wide: i.wide }) }
+        }
+        let main = s.kind == "note" && !seen
+        let what: What = if s.kind == "picture" { .Picture } else if s.kind == "ink" { .Ink } else { .Text }
+        // A file name only, never a way out of the folder.
+        if s.file.contains("/") || s.file.contains("\\") || s.file.contains("..") { continue }
+        let k = Block { id: MAIN, what, x: points(s.x), y: points(s.y), w: hi(points(s.w), 4.0), h: hi(points(s.h), 0.0), base: hi(points(s.base), 1.0), text: if main { note.clone() } else { s.text.clone() }, file: s.file.clone(), ink }
+        if main { seen = true; b.blocks.push(k) } else { let _ = b.add(k) }
+    }
+    if !seen { b.blocks.push(Block { id: MAIN, what: .Text, x: 0.0, y: 0.0, w: MAIN_W, base: MAIN_W, text: note.clone() }) }
+    b
+}

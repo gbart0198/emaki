@@ -1,0 +1,132 @@
+/// The launcher: what can be done, and finding it by typing a few letters.
+namespace calm
+
+@derive(Copy, Eq) pub enum Cmd {
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    /// Go to a line.
+    Line(u64)
+    /// Choose a typing sound.
+    Voice(u64)
+    /// Open the note with this place in the list.
+    Note(u64)
+}
+
+pub struct Entry { pub cmd: Cmd, pub title: str, pub hint: str = "", pub hits: Vec<u64> = [] }
+
+/// Every command, in the order they show, with its short form after a colon as in Vim.
+priv fn commands() -> Vec<(Cmd, str, str, str)> {
+    [
+        (.NewNote, "New note", "Ctrl N", "new enew"),
+        (.OpenNote, "Open note…", "Ctrl P", "e o open"),
+        (.Board, "Board or page", "Ctrl Space", "board b"),
+        (.Picture, "Add a picture…", "", "image picture"),
+        (.Tidy, "Tidy up the board", "Ctrl G", "tidy"),
+        (.SeeAll, "See the whole board", "", "all"),
+        (.Preview, "Show page beside the text", "Ctrl E", "pre preview"),
+        (.Focus, "Focus on one paragraph", "Ctrl .", "focus"),
+        (.Sounds, "Choose typing sound…", "", "sounds"),
+        (.Sound, "Typing sound on or off", "Ctrl M", "sound mute"),
+        (.Louder, "Typing sound louder", "", "louder"),
+        (.Softer, "Typing sound softer", "", "softer"),
+        (.Dusk, "Theme: Dusk", "", "dusk"),
+        (.Paper, "Theme: Paper", "", "paper light"),
+        (.Night, "Theme: Night", "", "night dark"),
+        (.Bigger, "Larger text", "Ctrl +", "bigger"),
+        (.Smaller, "Smaller text", "Ctrl −", "smaller"),
+        (.Task, "Tick or untick task", "Ctrl ↵", "task"),
+        (.Date, "Insert today's date", "", "date"),
+        (.CopyAll, "Copy whole note", "", "copy"),
+        (.Save, "Save now", "Ctrl S", "w write"),
+        (.Folder, "Show notes folder", "", "folder"),
+        (.Delete, "Move note to trash", "", "delete"),
+        (.FullScreen, "Full screen", "F11", "full"),
+        (.Quit, "Quit", "Ctrl Q", "q wq x q! quit"),
+    ]
+}
+
+/// How well `query` fits `title` as letters in order, and which letters. Starts of words and runs count more.
+pub fn fit(title: str, query: str) -> Option<(i64, Vec<u64>)> {
+    let hits: Vec<u64> = []
+    let score: i64 = 0
+    let t = std.bytes.of_str(title)
+    let from: u64 = 0
+    for q0 in std.bytes.of_str(query) {
+        if q0 == ' ' { continue }
+        let q = lower(q0)
+        let best: Option<(i64, u64)> = .None
+        for i in from..t.len() {
+            if lower(t[i]) != q { continue }
+            let s: i64 = 1
+            if i == 0 || t[i - 1] == ' ' { s += 8 }
+            if hits.len() > 0 && hits[hits.len() - 1] + 1 == i { s += 12 }
+            s -= min(i / 4, 6).to_i64()
+            if best is .Some(b) { if s > b.0 { best = .Some((s, i)) } } else { best = .Some((s, i)) }
+        }
+        let .Some(b) = best else { return first_fit(title, query) }
+        score += b.0
+        hits.push(b.1)
+        from = b.1 + 1
+    }
+    .Some((score, hits))
+}
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+/// The plain way: every letter at its first place.
+priv fn first_fit(title: str, query: str) -> Option<(i64, Vec<u64>)> {
+    let hits: Vec<u64> = []
+    let t = std.bytes.of_str(title)
+    let at: u64 = 0
+    for q in std.bytes.of_str(query) {
+        if q == ' ' { continue }
+        while at < t.len() && lower(t[at]) != lower(q) { at += 1 }
+        if at >= t.len() { return .None }
+        hits.push(at)
+        at += 1
+    }
+    .Some((0, hits))
+}
+
+priv fn ranked(move all: Vec<Entry>, query: str) -> Vec<Entry> {
+    if query.trim().len() == 0 { return all }
+    let scored: Vec<(i64, u64, Entry)> = []
+    let n: u64 = 0
+    for e in move all {
+        if fit(e.title, query) is .Some(f) { scored.push((0 - f.0, n, Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: f.1.clone() })) }
+        n += 1
+    }
+    scored.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
+    [Entry { cmd: s.2.cmd, title: s.2.title.clone(), hint: s.2.hint.clone(), hits: s.2.hits.clone() } for s in scored]
+}
+
+pub fn find_commands(query: str) -> Vec<Entry> {
+    let q = query.trim()
+    let all: Vec<Entry> = []
+    let exact: Vec<Entry> = []
+    if q.len() > 0 && (std.num.parse_u64(q) ?? 0) > 0 {
+        let n = std.num.parse_u64(q) ?? 1
+        exact.push(Entry { cmd: .Line(n), title: "Go to line $n" })
+    }
+    for c in commands() {
+        let short = false
+        for a in c.3.split(" ") { if a == q { short = true } }
+        let e = Entry { cmd: c.0, title: c.1.clone(), hint: c.2.clone() }
+        if short { exact.push(move e) } else { all.push(move e) }
+    }
+    for e in ranked(move all, q) { exact.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }
+    exact
+}
+
+pub fn find_sounds(query: str) -> Vec<Entry> {
+    let all: Vec<Entry> = []
+    let v = voices()
+    for i in 0..v.len() { all.push(Entry { cmd: .Voice(i), title: v[i].name.clone(), hint: v[i].about.clone() }) }
+    ranked(move all, query)
+}
+
+pub fn find_notes(notes: Vec<Note>, query: str) -> Vec<Entry> {
+    let all: Vec<Entry> = []
+    for i in 0..notes.len() { all.push(Entry { cmd: .Note(i), title: notes[i].title.clone(), hint: notes[i].when.clone() }) }
+    ranked(move all, query)
+}
+
+/// A note in the folder.
+pub struct Note { pub path: str, pub title: str, pub when: str }

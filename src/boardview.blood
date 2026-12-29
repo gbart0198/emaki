@@ -1,0 +1,208 @@
+/// Draws the board: blocks, ink, what is chosen, and the bar of tools.
+namespace calm
+
+/// What the marker and the highlighter can be. The first is the colour of the text.
+priv fn pen(c: Inks, i: u64) -> ui.Color {
+    if i == 0 { return c.text }
+    let colors: [u32; 4] = [0xe4685d, 0xf0b341, 0x58b283, 0x5b93ea]
+    rgb(colors[min(i, 4) - 1])
+}
+
+/// A line of ink as triangles that share their edges, so that see-through ink stays even.
+pub fn ink_mesh(pts: Vec<(f32, f32)>, x: f32, y: f32, k: f32, thick: f32, col: ui.Color, round: bool) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    let r = hi(thick * k / 2.0, 0.6)
+    let shared_ab_bc = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC
+    let shared_bc_ca = ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let p: Vec<(f32, f32)> = []
+    for q in pts {
+        let n = (x + q.0 * k, y + q.1 * k)
+        if p.len() > 0 { let l = p[p.len() - 1]; if (l.0 - n.0).abs() + (l.1 - n.1).abs() < 0.35 { continue } }
+        p.push(n)
+    }
+    if p.len() == 0 { return out }
+    if p.len() == 1 { p.push((p[0].0 + 0.5, p[0].1)) }
+    let (ox, oy) = (0.0f32, 0.0f32)
+    for i in 0..p.len() {
+        let a = p[less(i, 1)]
+        let b = p[min(i + 1, p.len() - 1)]
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+        let len = std.f32.sqrt(dx * dx + dy * dy)
+        let (nx, ny) = if len > 0.01 { (0.0 - dy / len * r, dx / len * r) } else { (ox, oy) }
+        if i > 0 {
+            let l = p[i - 1]
+            out.push(ui.engine.tri_solid(l.0 + ox, l.1 + oy, l.0 - ox, l.1 - oy, p[i].0 + nx, p[i].1 + ny, col, 1.0, ui.engine.NO_CLIP, shared_ab_bc))
+            out.push(ui.engine.tri_solid(l.0 - ox, l.1 - oy, p[i].0 - nx, p[i].1 - ny, p[i].0 + nx, p[i].1 + ny, col, 1.0, ui.engine.NO_CLIP, shared_bc_ca))
+        }
+        ox = nx
+        oy = ny
+    }
+    if round {
+        for e in 0..2u64 {
+            let q = if e == 0 { p[0] } else { p[p.len() - 1] }
+            for s in 0..10u64 {
+                let (f, t) = (s.to_f32() * 0.62831853, (s + 1).to_f32() * 0.62831853)
+                out.push(ui.engine.tri_solid(q.0, q.1, q.0 + std.f32.cos(f) * r, q.1 + std.f32.sin(f) * r, q.0 + std.f32.cos(t) * r, q.1 + std.f32.sin(t) * r, col, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+            }
+        }
+    }
+    out
+}
+
+priv fn draw_ink(mut v: ui.View<Msg>, key: str, b: Block, c: Inks, z: f32, wide: bool) {
+    let any = false
+    for s in b.ink { if s.wide == wide { any = true } }
+    if !any { return }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for s in b.ink {
+            if s.wide != wide { continue }
+            let col = pen(c, s.color).with_alpha(if wide { 0.38 } else { 1.0 })
+            v.tris(ink_mesh(s.pts, 0.0, 0.0, b.unit() * z, stroke_width(wide), col, !wide).view_of())
+        }
+        v.spacer("s", .Fill, .Fill)
+    }
+}
+
+pub fn draw_board(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, away: f32, scroll: f32, caret: Caret) {
+    let d = a.desk
+    // Leaps glide, and what the pointer holds follows it closely.
+    let how = if d.glide { motion.REFLOW } else { motion.INSTANT }
+    let zoom = std.f32.exp(v.spring("zoom", std.f32.ln(d.zoom), how))
+    let (mx, my) = (v.spring("mx", d.x, how), v.spring("my", d.y, how))
+    if away < 0.999 {
+        // The step back starts where the page had its text, so the words stay under the eye.
+        let b = d.board.blocks[d.board.at(d.open) ?? 0]
+        let (sx, sy) = (g.text_x - PAD_X * a.zoom, g.top - scroll - PAD_Y * a.zoom)
+        let (ex, ey) = ((b.x - mx) * zoom + a.w / 2.0, (b.y - my) * zoom + a.h / 2.0)
+        let z = std.f32.exp(std.f32.ln(a.zoom) * (1.0 - away) + std.f32.ln(zoom) * away)
+        let (px, py) = (sx + (ex - sx) * away, sy + (ey - sy) * away)
+        zoom = z
+        mx = b.x - (px - a.w / 2.0) / z
+        my = b.y - (py - a.h / 2.0) / z
+    }
+    let seen = ui.clamp01(away * 2.6)
+    v.stack("board", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: seen, clip_children: true }) }) { mut v =>
+        dots(mut v, a, c, mx, my, zoom)
+        for b in d.board.blocks {
+            if !a.there(b) { continue }
+            let held = d.act is .Move { .. } | .Resize { .. } | .Draw { .. } && a.is_picked(b.id) || b.what is .Ink
+            let token = if held { motion.INSTANT } else { motion.MORPH }
+            let bx = if b.what is .Ink { b.x } else { v.spring("x${b.id}", b.x, token) }
+            let by = if b.what is .Ink { b.y } else { v.spring("y${b.id}", b.y, token) }
+            let lift = v.spring("up${b.id}", if d.act is .Move { far: true, .. } && a.is_picked(b.id) { 1.0 } else { 0.0 }, motion.SNAP)
+            let r = ui.Rect.new((bx - mx) * zoom + a.w / 2.0, (by - my) * zoom + a.h / 2.0, b.w * zoom, a.high(b) * zoom)
+            if r.x > a.w || r.y > a.h || r.x + r.w < 0.0 || r.y + r.h < 0.0 { continue }
+            draw_block(mut v, a, b, r, c, zoom, lift, caret)
+        }
+        if d.act is .Around { x, y } {
+            let p = a.to_board(d.mouse_x, d.mouse_y)
+            let (x0, y0) = ((lo(x, p.0) - mx) * zoom + a.w / 2.0, (lo(y, p.1) - my) * zoom + a.h / 2.0)
+            at(mut v, "around", ui.Rect.new(x0, y0, (x - p.0).abs() * zoom, (y - p.1).abs() * zoom), ui.Style { bg: .Some(c.accent.with_alpha(0.10)), border_w: 1.0, border: .Some(c.accent.with_alpha(0.5)), radius: 4.0 }) { mut _v => }
+        }
+        let any = false
+        for b in d.board.blocks { if a.there(b) { any = true } }
+        if !any {
+            at(mut v, "hint", ui.Rect.new(0.0, a.h * 0.42, a.w, 60.0), ui.Style {}) { mut v =>
+                let f = ui.Font.sized(16.0, SERIF_ITALIC)
+                for line in [(0u64, "Double-click to write. Drop a picture anywhere."), (1, "3 is the marker, 4 the highlighter.")] {
+                    let w = v.measure_text(line.1, f)
+                    ink(mut v, line.1, (a.w - w) / 2.0, line.0.to_f32() * 26.0, 16.0, SERIF_ITALIC, c.muted)
+                }
+            }
+        }
+    }
+}
+
+/// A quiet grid of dots that says how the board moves.
+priv fn dots(mut v: ui.View<Msg>, a: App, c: Inks, mx: f32, my: f32, zoom: f32) {
+    let step = 48.0 * zoom
+    while step < 34.0 { step *= 2.0 }
+    while step > 110.0 { step /= 2.0 }
+    let x0 = a.w / 2.0 - mx * zoom
+    let y0 = a.h / 2.0 - my * zoom
+    let y = y0 - std.f32.floor(y0 / step) * step
+    while y < a.h {
+        let x = x0 - std.f32.floor(x0 / step) * step
+        while x < a.w { block(mut v, x - 1.0, y - 1.0, 2.0, 2.0, c.faint.with_alpha(0.32), 1.0); x += step }
+        y += step
+    }
+}
+
+priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z: f32, lift: f32, caret: Caret) {
+    let picked = a.is_picked(b.id) && a.desk.shown
+    let writing = a.desk.writing && a.desk.open == b.id
+    let round: f32 = lo(12.0 * z, 14.0)
+    let light = c.bg.r > 0.5
+    let card = if light { ui.Color.mix_srgb(c.panel, rgb(0xffffff), 0.85) } else { c.panel }
+    let st = ui.Style {
+        bg: if b.what is .Text { .Some(card) } else { .None }
+        radius: if b.what is .Ink { 0.0 } else { round }
+        shadow_blur: if b.what is .Ink { 0.0 } else { (14.0 + 26.0 * lift) * hi(z, 0.4) }
+        shadow_dy: (4.0 + 12.0 * lift) * hi(z, 0.4)
+        shadow_alpha: if b.what is .Ink { 0.0 } else { (if light { 0.10 } else { 0.24 }) + 0.12 * lift }
+        scale: 1.0 + 0.012 * lift
+        fade_enter: true
+    }
+    at(mut v, "b${b.id}", r, st) { mut v =>
+        if b.what is .Text {
+            // Highlighter goes under the words, marker over them.
+            draw_ink(mut v, "light", b, c, z, true)
+            v.stack("words", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if writing {
+                    draw_text(mut v, a, Sheet { x: PAD_X * z, top: PAD_Y * z, zoom: z, cols: a.ed.cols, low: r.h, dim: false }, c, Caret { x: caret.x * z, y: caret.y * z, w: if a.ed.mode is .Insert { hi(caret.w * z, 1.5) } else { caret.w * z }, row: caret.row * z, a: caret.a })
+                } else if a.desk.pages.get_view(b.id) is .Some(d) { set_words(mut v, d.page, c, PAD_X * z, PAD_Y * z, z, lo(r.h, a.h - r.y), 1.0, card) }
+                v.spacer("s", .Fill, .Fill)
+            }
+        } else if b.what is .Picture {
+            if a.tex.get_view(b.file) is .Some(t) {
+                if t.image.is_none() { v.rect("gone", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(card), radius: round, border_w: 1.0, border: .Some(c.faint) }) }) }
+                else { v.stack("frame", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: round, clip_children: true }) }) { mut v => v.image("picture", ui.Size { w: r.w, h: r.h }, t.image) } }
+            }
+            draw_ink(mut v, "light", b, c, z, true)
+        } else { draw_ink(mut v, "light", b, c, z, true) }
+        draw_ink(mut v, "ink", b, c, z, false)
+        if picked && !(b.what is .Ink && a.desk.act is .Draw { .. }) {
+            v.rect("chosen", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: round, border_w: if writing { 1.0 } else { 2.0 }, border: .Some(c.accent.with_alpha(if writing { 0.45 } else { 0.95 })) }) })
+            if !writing && a.desk.tool is .Pick {
+                v.col("corner", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End }) { mut v =>
+                    v.rect("grip", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0), style: v.style(ui.Style { bg: .Some(c.bg), radius: 6.5, border_w: 2.0, border: .Some(c.accent) }) })
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_bar(mut v: ui.View<Msg>, a: App, c: Inks, away: f32) {
+    let (x, y, cell) = a.bar_place()
+    let d = a.desk
+    let light = c.bg.r > 0.5
+    let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
+    let tool: u64 = match d.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4 }
+    let mark = v.spring("tool", tool.to_f32(), motion.POP)
+    let color = if d.tool is .Highlighter { d.light } else { d.color }
+    let dot = v.spring("color", color.to_f32(), motion.POP)
+    let inky = v.spring("inky", if d.tool is .Marker | .Highlighter { 1.0 } else { 0.0 }, motion.SNAP)
+    let toast = v.spring("said", if a.toast_on { 1.0 } else { 0.0 }, motion.SETTLE)
+    if toast > 0.01 {
+        let f = ui.Font.sized(13.0, ui.FACE_REGULAR)
+        let w = v.measure_text(a.toast, f) + 32.0
+        at(mut v, "said", ui.Rect.new((a.w - w) / 2.0, y - 46.0 + (1.0 - toast) * 8.0, w, 32.0), ui.Style { bg: .Some(face), radius: 16.0, opacity: ui.clamp01(toast), shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.2 }) { mut v => ink(mut v, a.toast, 16.0, 6.5, 13.0, ui.FACE_REGULAR, c.text) }
+    }
+    let st = ui.Style { bg: .Some(face), radius: BAR_H / 2.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.08)), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: if light { 0.14 } else { 0.36 }, opacity: ui.clamp01(away * 1.4) }
+    at(mut v, "bar", ui.Rect.new(x, y + (1.0 - away) * 36.0, cell * BAR_CELLS.to_f32() + 12.0, BAR_H), st) { mut v =>
+        block(mut v, 6.0 + mark * cell + (cell - 36.0) / 2.0, 6.0, 36.0, 36.0, c.accent.with_alpha(0.22), 18.0)
+        // Pointer, letters, marker, highlighter, eraser, picture, as Windows draws them.
+        let icons = ["\u{E8B0}", "\u{E8D2}", "\u{E70F}", "\u{E7E6}", "\u{E75C}", "\u{EB9F}"]
+        for i in 0..6u64 {
+            let col = if i == tool { c.text } else { c.muted }
+            ink(mut v, icons[i], 6.0 + (i.to_f32() + 0.5) * cell - 9.0, 13.5, 18.0, ICONS, col)
+        }
+        block(mut v, 6.0 + cell * 6.0 - 0.5, 14.0, 1.0, 20.0, c.text.with_alpha(0.12), 0.0)
+        for i in 0..COLORS {
+            let mx = 6.0 + (i.to_f32() + 6.5) * cell
+            let r = 7.0
+            if i == color { block(mut v, 6.0 + (dot + 6.5) * cell - 12.0, 12.0, 24.0, 24.0, c.text.with_alpha(0.16 * inky), 12.0) }
+            block(mut v, mx - r, 24.0 - r, r * 2.0, r * 2.0, pen(c, i).with_alpha(if d.tool is .Highlighter { 0.6 } else { 0.55 + 0.45 * inky }), r)
+        }
+    }
+}

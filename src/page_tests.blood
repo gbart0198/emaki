@@ -1,0 +1,28 @@
+namespace calm
+
+fn page_of(src: str) -> Page { build_page(src, 400.0, 16.0, Meter {}).0 }
+
+test "words wrap inside the page" {
+    let p = page_of("# Title\n\nsome words that go on and on and on and on and on and on and on and on and on\n\n- one\n- [x] two\n  - three\n\n1. a\n2. b\n\n> quoted\n\n```\ncode\n```\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n---\nend `x` [l](http://a.b)")
+    assert p.words.len() > 25
+    for w in p.words { assert w.x >= 0.0 && w.x < 400.0; assert w.y >= 0.0 && w.y < p.h }
+    assert p.links.len() == 1
+    let y: f32 = -1.0
+    for a in p.anchors { assert a.1 >= y; y = a.1 }
+    // Nested deeper, further in; and back out again at the end.
+    let last = p.words[p.words.len() - 3].text.clone()
+    assert last == "end"
+    assert p.words[p.words.len() - 3].x == 0.0
+}
+
+test "letters find commands" {
+    assert find_commands("w")[0].cmd == .Save
+    assert find_commands("wq")[0].cmd == .Quit
+    assert find_commands("pap")[0].cmd == .Paper
+    assert find_commands("newn")[0].cmd == .NewNote
+    assert find_commands("12")[0].cmd == .Line(12)
+    assert find_commands("").len() == 25
+    assert find_commands("zzzz").len() == 0
+    let e = find_commands("theme n")[0].hits.clone()
+    assert e.len() == 6
+}

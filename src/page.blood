@@ -1,0 +1,363 @@
+/// The Markdown page beside the editor: parses a note and says where every word of it goes. Drawn in view.blood.
+namespace calm
+
+pub const MONO: u8 = 16
+pub const MONO_BOLD: u8 = 17
+pub const MONO_ITALIC: u8 = 18
+pub const SERIF: u8 = 20
+pub const SERIF_BOLD: u8 = 21
+pub const SERIF_ITALIC: u8 = 22
+pub const ICONS: u8 = 24
+
+@derive(Copy, Eq) pub enum Tone { Text, Muted, Faint, Accent, Panel }
+
+pub struct Word { pub text: str, pub x: f32, pub y: f32, pub w: f32, pub size: f32, pub face: u8, pub tone: Tone, pub strike: bool = false }
+@derive(Copy) pub struct Mark { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub tone: Tone, pub radius: f32 = 0.0, pub outline: bool = false }
+pub struct Link { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub url: str }
+
+pub struct Page {
+    pub words: Vec<Word> = []
+    pub marks: Vec<Mark> = []
+    pub links: Vec<Link> = []
+    /// Where in the note each block starts, and how far down the page.
+    pub anchors: Vec<(u64, f32)> = []
+    pub h: f32 = 0.0
+}
+
+/// Widths of words, asked for once. The window fills in what is missing.
+pub struct Meter { pub known: Map<str, f32> = Map.new(), pub missing: Vec<str> = [] }
+priv fn meter_key(text: str, size: f32, face: u8) -> str { "$face|${(size * 100.0).to_u64()}|$text" }
+/// Size and face of a missing key, and its text.
+pub fn meter_ask(key: str) -> (f32, u8, str) {
+    let a = key.find("|") ?? 0
+    let b = key.find_from("|", a + 1) ?? 0
+    let face = std.num.parse_u64(key[0..a]) ?? 0
+    let size = std.num.parse_u64(key[a + 1..b]) ?? 0
+    (size.to_f32() / 100.0, face.to_u8(), key[b + 1..key.len()].clone())
+}
+pub fn Meter.width(mut m: Meter, text: str, size: f32, face: u8) -> f32 {
+    if text.len() == 0 { return 0.0 }
+    let key = meter_key(text, size, face)
+    if m.known.get_view(key) is .Some(w) { return w }
+    m.missing.push(key)
+    width(text).to_f32() * size * 0.5
+}
+
+priv struct Piece { text: str, face: u8, tone: Tone, size: f32, space: bool, strike: bool = false, code: bool = false, link: Option<u64> = .None, last: bool = false }
+
+priv struct Builder {
+    page: Page = Page {}
+    meter: Meter
+    right: f32
+    size: f32
+    x: f32 = 0.0
+    y: f32 = 0.0
+    gap: f32 = 0.0
+    quotes: Vec<f32> = []
+    urls: Vec<str> = []
+    /// Set while a list marker waits for the text beside it.
+    beside: bool = false
+}
+
+priv const INDENT: f32 = 26.0
+
+priv fn Builder.space(mut b: Builder, before: f32) {
+    if b.beside { b.beside = false } else if b.y > 0.0 { b.y += if b.gap > before { b.gap } else { before } }
+    b.gap = 0.0
+}
+
+/// Cuts inline Markdown into words with their looks.
+priv fn Builder.pieces(mut b: Builder, mut inl: md.Inlines, text: [u8], size: f32, head: bool, tone: Tone, cell: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let bold: u64 = if head { 1 } else { 0 }
+    let italic: u64 = 0
+    let strike: u64 = 0
+    let link: Option<u64> = .None
+    let space = false
+    let events: Vec<Bit> = []
+    if cell { inl.parse_cell(text) { ev => events.push(bit_of(ev)) } } else { inl.parse(text) { ev => events.push(bit_of(ev)) } }
+    for ev in events {
+        match ev.kind {
+            .Open => { if ev.tag is .Strong { bold += 1 } else if ev.tag is .Em { italic += 1 } else { strike += 1 } }
+            .Close => { if ev.tag is .Strong { bold = less(bold, 1) } else if ev.tag is .Em { italic = less(italic, 1) } else { strike = less(strike, 1) } }
+            .Link => { b.urls.push(ev.text.clone()); link = .Some(b.urls.len() - 1) }
+            .EndLink => link = .None
+            .Soft => space = true
+            .Hard => { if out.len() > 0 { out[out.len() - 1].last = true }; space = false }
+            .Code => {
+                out.push(Piece { text: ev.text.clone(), face: MONO, tone, size: size * 0.88, space, code: true, strike: strike > 0, link })
+                space = false
+            }
+            .Text => {
+                let face = if bold > 0 { SERIF_BOLD } else if italic > 0 { SERIF_ITALIC } else { SERIF }
+                let first = true
+                for part in ev.text.split(" ") {
+                    if !first { space = true }
+                    first = false
+                    if part.len() == 0 { continue }
+                    out.push(Piece { text: part.clone(), face, tone: if link is .Some(_) { .Accent } else if strike > 0 { .Muted } else { tone }, size, space, strike: strike > 0, link })
+                    space = false
+                }
+            }
+        }
+    }
+    out
+}
+
+@derive(Copy, Eq) priv enum BitKind { Text, Code, Open, Close, Link, EndLink, Soft, Hard }
+priv struct Bit { kind: BitKind, text: str = "", tag: md.Tag = md.Tag.Em }
+priv fn bytes_str(b: [u8]) -> str { std.text.from_utf8_slice(b) ?? "" }
+priv fn bit_of(ev: md.Inline) -> Bit {
+    match ev {
+        .Text { text } => Bit { kind: .Text, text: bytes_str(text) }
+        .Code { text } => Bit { kind: .Code, text: bytes_str(text) }
+        .Html { text } => Bit { kind: .Text, text: bytes_str(text) }
+        .Autolink { text, .. } => Bit { kind: .Text, text: bytes_str(text) }
+        .Open { tag } => Bit { kind: .Open, tag }
+        .Close { tag } => Bit { kind: .Close, tag }
+        .Link { dest, .. } => Bit { kind: .Link, text: bytes_str(dest) }
+        .Image { dest, .. } => Bit { kind: .Link, text: bytes_str(dest) }
+        .EndLink | .EndImage => Bit { kind: .EndLink }
+        .Break { kind } => Bit { kind: if kind is .Soft { .Soft } else { .Hard } }
+    }
+}
+
+/// How wide the pieces are on one line.
+priv fn Builder.natural(mut b: Builder, ps: Vec<Piece>, size: f32) -> f32 {
+    let w: f32 = 0.0
+    for p in ps { w += b.meter.width(p.text, p.size, p.face) + (if p.space { size * 0.26 } else { 0.0 }) + (if p.code { 6.0 } else { 0.0 }) }
+    w
+}
+
+/// Sets pieces in lines from `x` to `right`, and moves down past them.
+priv fn Builder.flow(mut b: Builder, ps: Vec<Piece>, x: f32, right: f32, size: f32, lh: f32, align: md.Align) {
+    let at = x
+    let first_word = b.page.words.len()
+    let line_start = first_word
+    let i: u64 = 0
+    let fresh = true
+    while i < ps.len() {
+        // Pieces without a space between them stay together.
+        let j = i + 1
+        while j < ps.len() && !ps[j].space && !ps[j - 1].last { j += 1 }
+        let w: f32 = 0.0
+        for k in i..j { w += b.meter.width(ps[k].text, ps[k].size, ps[k].face) + (if ps[k].code { 6.0 } else { 0.0 }) }
+        let gap = if fresh || !ps[i].space { 0.0 } else { size * 0.26 }
+        if !fresh && at + gap + w > right { b.finish_line(line_start, at, x, right, align); b.y += lh; at = x; gap = 0.0; line_start = b.page.words.len() }
+        at += gap
+        for k in i..j {
+            let p = ps[k]
+            let pw = b.meter.width(p.text, p.size, p.face)
+            // Every size sits on the same baseline.
+            let y = b.y + (lh - size * 1.3) / 2.0 + 1.025 * (size - p.size)
+            if p.code {
+                b.page.marks.push(Mark { x: at, y: y - 1.0, w: pw + 6.0, h: p.size * 1.3 + 2.0, tone: .Panel, radius: 4.0 })
+                at += 3.0
+            }
+            if p.link is .Some(u) { b.page.links.push(Link { x: at, y, w: pw, h: p.size * 1.3, url: b.urls[u].clone() }) }
+            b.page.words.push(Word { text: p.text.clone(), x: at, y, w: pw, size: p.size, face: p.face, tone: p.tone, strike: p.strike })
+            at += pw + (if p.code { 3.0 } else { 0.0 })
+        }
+        fresh = false
+        if ps[j - 1].last { b.finish_line(line_start, at, x, right, align); b.y += lh; at = x; fresh = true; line_start = b.page.words.len() }
+        i = j
+    }
+    if !fresh || ps.len() == 0 { b.finish_line(line_start, at, x, right, align); b.y += lh }
+}
+
+priv fn Builder.finish_line(mut b: Builder, from: u64, end: f32, _x: f32, right: f32, align: md.Align) {
+    let by: f32 = match align { .Right => right - end, .Center => (right - end) / 2.0, _ => 0.0 }
+    if by > 0.0 { for i in from..b.page.words.len() { b.page.words[i].x += by } }
+}
+
+priv fn Builder.table(mut b: Builder, mut inl: md.Inlines, text: [u8], cols: [md.TableColumn], t: md.TableLayout) {
+    let n = t.end - t.start
+    if n == 0 { return }
+    let rows: Vec<Vec<Vec<Piece>>> = []
+    let head: Vec<Vec<Piece>> = []
+    let size = b.size * 0.92
+    for c in t.start..t.end { let ps = b.pieces(mut inl, cols[c].cell.slice(text), size, true, .Text, true); head.push(ps) }
+    rows.push(head)
+    let at = min(t.body, text.len)
+    while at < text.len {
+        let end = at
+        while end < text.len && text[end] != '\n' { end += 1 }
+        if end > at {
+            let cells: Vec<md.Span> = []
+            let line = text[at..end]
+            md.split_table_row(line, mut cells)
+            let row: Vec<Vec<Piece>> = []
+            for c in 0..n { if c < cells.len() { let ps = b.pieces(mut inl, cells[c].slice(line), size, false, .Text, true); row.push(ps) } else { row.push([]) } }
+            rows.push(row)
+        }
+        at = end + 1
+    }
+    // Columns are as wide as they want to be, and shrink together when the page is narrower.
+    let wide: Vec<f32> = Vec.filled(n, 0.0)
+    for r in rows { for c in 0..n { let w = b.natural(r[c], size) + 24.0; if w > wide[c] { wide[c] = w } } }
+    let sum: f32 = 0.0
+    for w in wide { sum += w }
+    let room = b.right - b.x
+    if sum > room { for c in 0..n { wide[c] = wide[c] * room / sum } }
+    let total = if sum < room { sum } else { room }
+    for i in 0..rows.len() {
+        let top = b.y
+        let low = top
+        let x = b.x
+        for c in 0..n {
+            b.y = top + 5.0
+            b.flow(rows[i][c], x + (if c == 0 { 0.0 } else { 12.0 }), x + wide[c] - 12.0, size, size * 1.55, cols[t.start + c].align)
+            if b.y > low { low = b.y }
+            x += wide[c]
+        }
+        b.y = low + 5.0
+        b.page.marks.push(Mark { x: b.x, y: b.y, w: total, h: 1.0, tone: if i == 0 { .Faint } else { .Panel } })
+    }
+}
+
+priv fn Builder.code(mut b: Builder, text: str) {
+    let size = b.size * 0.85
+    let lh = size * 1.6
+    let top = b.y
+    let slot = b.page.marks.len()
+    let (x, right) = (b.x, b.right)
+    b.page.marks.push(Mark { x, y: top, w: right - x, h: 0.0, tone: .Panel, radius: 8.0 })
+    let cell = b.meter.width("0000000000", size, MONO) / 10.0
+    let cols = max(4, ((right - x - 32.0) / cell).to_u64())
+    b.y += 14.0
+    let body = if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+    for l in split_lines(body) {
+        for r in wrap(l, .Code, cols) {
+            if r.to > r.from {
+                let y = b.y + (lh - size * 1.3) / 2.0
+                b.page.words.push(Word { text: l[r.from..r.to].clone(), x: x + 16.0 + r.x.to_f32() * cell, y, w: right - x, size, face: MONO, tone: .Text })
+            }
+            b.y += lh
+        }
+    }
+    b.y += 14.0
+    b.page.marks[slot].h = b.y - top
+}
+
+/// The whole page, `room` points wide. Sizes that are not known yet are guessed, and asked for in `meter`.
+pub fn build_page(src: str, room: f32, size: f32, move meter: Meter) -> (Page, Meter) {
+    let b = Builder { meter, right: room, size }
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len {
+            let from = batch.sources[i].start
+            match batch.events[i] {
+                .Heading { level, text } => {
+                    let s = size * (if level == 1 { 1.8 } else if level == 2 { 1.4 } else if level == 3 { 1.18 } else { 1.0 })
+                    b.space(size * (if level < 3 { 1.7 } else { 1.4 }))
+                    b.page.anchors.push((from, b.y))
+                    let ps = b.pieces(mut inl, text.slice(batch.text), s, true, if level > 4 { .Muted } else { .Text }, false)
+                    let (x, right) = (b.x, b.right)
+                    b.flow(ps, x, right, s, s * 1.32, .Left)
+                    b.gap = size * 0.5
+                }
+                .Para { text, .. } => {
+                    let tight = md.is_tight_para(batch.events, i)
+                    b.space(if tight { size * 0.22 } else { size * 0.85 })
+                    b.page.anchors.push((from, b.y))
+                    let ps = b.pieces(mut inl, text.slice(batch.text), size, false, if b.quotes.len() > 0 { .Muted } else { .Text }, false)
+                    let (x, right) = (b.x, b.right)
+                    b.flow(ps, x, right, size, size * 1.65, .Left)
+                    b.gap = if tight { size * 0.22 } else { size * 0.85 }
+                }
+                .Quote { count } => {
+                    b.space(size * 0.85)
+                    b.beside = true
+                    for _ in 0..count { b.quotes.push(b.y); b.x += 20.0 }
+                }
+                .EndQuote { count } => {
+                    for _ in 0..count {
+                        let top = b.quotes.pop() ?? b.y
+                        b.x -= 20.0
+                        b.page.marks.push(Mark { x: b.x, y: top, w: 2.0, h: b.y - top, tone: .Accent, radius: 1.0 })
+                    }
+                    b.gap = size * 0.85
+                }
+                .Item { kind, position, task } => {
+                    let start = position is .First { .. }
+                    b.space(if start && b.x == 0.0 { size * 0.6 } else { size * 0.22 })
+                    b.page.anchors.push((from, b.y))
+                    let lh = size * 1.65
+                    let y = b.y + (lh - size * 1.3) / 2.0
+                    match kind {
+                        .Ordered { start: n } => {
+                            let t = "$n."
+                            let w = b.meter.width(t, size, SERIF)
+                            b.page.words.push(Word { text: t, x: b.x + INDENT - 8.0 - w, y, w, size, face: SERIF, tone: .Accent })
+                        }
+                        .Bullet => {
+                            if task is .None { b.page.marks.push(Mark { x: b.x + 9.0, y: b.y + lh / 2.0 - 1.5, w: 5.0, h: 5.0, tone: .Accent, radius: 2.5 }) }
+                            else {
+                                b.page.marks.push(Mark { x: b.x + 3.0, y: b.y + lh / 2.0 - 6.5, w: 14.0, h: 14.0, tone: if task is .Checked { .Accent } else { .Faint }, radius: 4.0, outline: true })
+                                if task is .Checked { b.page.marks.push(Mark { x: b.x + 6.5, y: b.y + lh / 2.0 - 3.0, w: 7.0, h: 7.0, tone: .Accent, radius: 2.0 }) }
+                            }
+                        }
+                    }
+                    b.x += INDENT
+                    b.beside = true
+                }
+                .EndItem => { b.x -= INDENT; if b.beside { b.beside = false; b.y += size * 1.65 } }
+                .EndList { count, .. } => {
+                    if b.beside { b.beside = false; b.y += size * 1.65 }
+                    b.x -= INDENT * count.to_f32()
+                    if b.x < 1.0 { b.gap = size * 0.85 }
+                }
+                .Rule => {
+                    b.space(size * 1.5)
+                    b.page.anchors.push((from, b.y))
+                    let (x, right) = (b.x, b.right)
+                    b.page.marks.push(Mark { x, y: b.y, w: right - x, h: 1.0, tone: .Faint })
+                    b.y += 1.0
+                    b.gap = size * 1.5
+                }
+                .Code { text, .. } => {
+                    b.space(size * 0.85)
+                    b.page.anchors.push((from, b.y))
+                    b.code(bytes_str(text.slice(batch.text)))
+                    b.gap = size * 0.95
+                }
+                .Raw { text } => {
+                    b.space(size * 0.85)
+                    b.code(bytes_str(text.slice(batch.text)))
+                    b.gap = size * 0.95
+                }
+                .Table { text, layout } => {
+                    b.space(size * 0.85)
+                    b.page.anchors.push((from, b.y))
+                    b.table(mut inl, text.slice(batch.text), batch.columns, layout)
+                    b.gap = size * 0.95
+                }
+            }
+        }
+    }
+    b.page.h = b.y
+    (b.page, b.meter)
+}
+
+/// How far down the page the block with byte `at` of the note starts.
+pub fn Page.place(p: Page, at: u64) -> f32 {
+    let y: f32 = 0.0
+    for a in p.anchors { if a.0 <= at { y = a.1 } }
+    y
+}
+
+/// Sets a page, asking `measure` for the widths of words not seen before.
+pub fn set_page(src: str, room: f32, size: f32, mut meter: Meter, measure: |Vec<str>, mut Vec<f32>| -> ()) -> Page {
+    let out = Page {}
+    for _ in 0..3 {
+        let (page, m) = build_page(src, room, size, std.mem.replace(mut meter, Meter {}))
+        out = page
+        meter = m
+        if meter.missing.len() == 0 { break }
+        let ask = std.mem.replace(mut meter.missing, [])
+        if meter.known.len() > 40000 { meter.known = Map.new() }
+        let widths: Vec<f32> = []
+        measure(ask, mut widths)
+        for i in 0..min(ask.len(), widths.len()) { meter.known.insert(ask[i].clone(), widths[i]) }
+    }
+    out
+}

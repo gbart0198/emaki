@@ -1,0 +1,48 @@
+/// Notes as plain .md files in one folder, and the settings beside other programs' settings.
+namespace calm
+
+@derive(std.Json) pub struct Settings {
+    pub theme: str = "dusk", pub zoom: u64 = 10, pub sound: str = "Cream", pub volume: u64 = 3, pub focus: bool = false, pub split: bool = false
+}
+pub fn App.settings(a: App) -> Settings {
+    Settings { theme: match a.theme { .Dusk => "dusk", .Paper => "paper", .Night => "night" }, zoom: (a.zoom * 10.0 + 0.5).to_u64(), sound: voices()[a.sound].name.clone(), volume: a.volume, focus: a.focus, split: a.split }
+}
+pub fn App.apply_settings(mut a: App, s: Settings) {
+    a.theme = if s.theme == "paper" { .Paper } else if s.theme == "night" { .Night } else { .Dusk }
+    a.zoom = min(20, max(7, s.zoom)).to_f32() / 10.0
+    let v = voices()
+    for i in 0..v.len() { if v[i].name == s.sound { a.sound = i; if i > 0 { a.sound_was = i } } }
+    a.volume = min(5, max(1, s.volume))
+    a.focus = s.focus
+    a.split = s.split
+}
+
+priv fn when_of(t: std.time.Timestamp, now: std.time.DateTime) -> str needs { std.sys.Clock } {
+    let Some(d) = (try std.time.local(t)).ok() else { return "" }
+    let days = std.time.days_from_civil(now.date) - std.time.days_from_civil(d.date)
+    if days == 0 { std.time.format_civil(d, "%H:%M") } else if days == 1 { "Yesterday" } else if now.date.year == d.date.year { std.time.format_civil(d, "%e %b").trim().clone() } else { std.time.format_civil(d, "%e %b %Y").trim().clone() }
+}
+
+/// The notes of a folder, the last changed first.
+pub fn read_notes(dir: str) -> Vec<Note> needs { std.sys.Fs, std.sys.Clock } {
+    let found: Vec<(i64, Note)> = []
+    let Some(now) = (try std.time.local(std.sys.Clock.wall())).ok() else { return [] }
+    for f in std.sys.Fs.list(dir) ?? [] {
+        if !f.name.ends_with(".md") || !(f.kind is .File) { continue }
+        let path = "$dir/${f.name}"
+        let Some(st) = (try std.sys.Fs.stat(path)).ok() else { continue }
+        let title = title_of(split_lines(std.sys.Fs.read_text(path) ?? ""))
+        found.push((0 - st.modified.ns, Note { path, title: if title.len() > 0 { title } else { f.name[0..f.name.len() - 3].clone() }, when: when_of(st.modified, now) }))
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    [Note { path: f.1.path.clone(), title: f.1.title.clone(), when: f.1.when.clone() } for f in found]
+}
+
+/// A name nobody has yet: the day and the time.
+pub fn fresh_path(dir: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let base = if (try std.time.local(std.sys.Clock.wall())).ok() is .Some(d) { std.time.format_civil(d, "%Y-%m-%d %H%M") } else { "Note" }
+    let path = "$dir/$base.md"
+    let n: u64 = 2
+    while (std.sys.Fs.exists(path) ?? false) || (std.sys.Fs.exists("${path[0..path.len() - 3]}.files") ?? false) { path = "$dir/$base ($n).md"; n += 1 }
+    path
+}

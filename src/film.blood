@@ -1,0 +1,134 @@
+/// The teaser: a script of typing and pointing, played in real time without a window, with every frame handed to an encoder.
+namespace calm
+
+pub enum Beat { Key(str), Release, Point { x: f32, y: f32 }, Down(u32), Up, Say(str), Hold(str), Title(str) }
+/// What only the film shows: a pointer, a picture held by it, and a line of words.
+pub struct Film { pub on: bool = false, pub x: f32 = -50.0, pub y: f32 = -50.0, pub pressed: bool = false, pub held: str = "", pub say: str = "", pub say_on: bool = false, pub title: str = "", pub title_on: bool = false }
+
+priv fn pair(s: str) -> (f32, f32) { let p = s.split(","); if p.len() < 2 { (0.0, 0.0) } else { ((std.num.parse_i64(p[0]) ?? 0).to_f32(), (std.num.parse_i64(p[1]) ?? 0).to_f32()) } }
+
+/// One line each: wait MS, type TEXT, keys KEYS, move MS X,Y, path MS X,Y X,Y…, down, double, up, say TEXT, hold NAME, title TEXT.
+pub fn read_film(script: str) -> Vec<(u64, Beat)> {
+    let out: Vec<(u64, Beat)> = []
+    let t: u64 = 0
+    let (x, y) = (640.0f32, 400.0f32)
+    let seed: u64 = 5
+    for l in split_lines(script) {
+        let n = l.find(" ") ?? l.len()
+        let word = l[0..n].clone()
+        let rest = l[min(n + 1, l.len())..l.len()].clone()
+        if word == "wait" { t += std.num.parse_u64(rest) ?? 0 }
+        else if word == "type" {
+            for c in rest.chars() {
+                out.push((t, .Key(if c == '¶' { "<cr>" } else { char_str(c) })))
+                out.push((t + 48, .Release))
+                let slow: f32 = if c == '.' || c == ',' || c == '¶' { 130.0 } else if c == ' ' { 24.0 } else { 0.0 }
+                t += (66.0 + slow + 26.0 * chance(mut seed)).to_u64()
+            }
+        }
+        else if word == "keys" { out.push((t, .Key(rest))); out.push((t + 60, .Release)); t += 110 }
+        else if word == "down" { t += 12; out.push((t, .Down(1))); t += 60 }
+        else if word == "double" { t += 12; out.push((t, .Down(1))); out.push((t + 60, .Up)); out.push((t + 150, .Down(2))); out.push((t + 210, .Up)); t += 260 }
+        else if word == "up" { t += 30; out.push((t, .Up)); t += 60 }
+        else if word == "say" { out.push((t, .Say(rest))) }
+        else if word == "title" { out.push((t, .Title(rest))) }
+        else if word == "hold" { out.push((t, .Hold(rest))) }
+        else if word == "move" || word == "path" {
+            let parts = rest.split(" ")
+            let ms = std.num.parse_u64(parts[0]) ?? 300
+            let pts: Vec<(f32, f32)> = [(x, y)]
+            if word == "path" { pts.clear() }
+            for i in 1..parts.len() { pts.push(pair(parts[i])) }
+            if pts.len() < 2 { continue }
+            let steps = max(ms / 8, 1)
+            for i in 0..steps + 1 {
+                let u = i.to_f32() / steps.to_f32()
+                // A hand starts and stops softly.
+                let e = if word == "move" { u * u * (3.0 - 2.0 * u) } else { u }
+                let f = e * (pts.len() - 1).to_f32()
+                let k = min(f.to_u64(), pts.len() - 2)
+                let s = f - k.to_f32()
+                let (a, b, c, d) = (pts[less(k, 1)], pts[k], pts[k + 1], pts[min(k + 2, pts.len() - 1)])
+                let px = 0.5 * (2.0 * b.0 + (c.0 - a.0) * s + (2.0 * a.0 - 5.0 * b.0 + 4.0 * c.0 - d.0) * s * s + (3.0 * b.0 - a.0 - 3.0 * c.0 + d.0) * s * s * s)
+                let py = 0.5 * (2.0 * b.1 + (c.1 - a.1) * s + (2.0 * a.1 - 5.0 * b.1 + 4.0 * c.1 - d.1) * s * s + (3.0 * b.1 - a.1 - 3.0 * c.1 + d.1) * s * s * s)
+                out.push((t + i * 8, .Point { x: px, y: py }))
+                x = px
+                y = py
+            }
+            t += ms
+        }
+    }
+    out.push((t, .Release))
+    // Releases and the like fall between the beats after them.
+    out.sort_by { p, q => p.0.cmp(q.0) }
+    out
+}
+
+pub fn App.play(mut a: App, b: Beat) {
+    match b {
+        .Key(s) => play_keys_held(mut a, s)
+        .Release => a.update(.Released)
+        .Point { x, y } => { a.film.x = x; a.film.y = y; if a.is_dragging() { a.update(.Move { x, y }) } }
+        .Down(n) => { a.film.pressed = true; let (x, y) = (a.film.x, a.film.y); a.update(.Down { x, y, clicks: n }) }
+        .Up => { a.film.pressed = false; a.update(.Lift) }
+        .Say(s) => { if s.len() > 0 { a.film.say = s.clone(); a.film.say_on = true } else { a.film.say_on = false } }
+        .Title(s) => { if s.len() > 0 { a.film.title = s.clone(); a.film.title_on = true } else { a.film.title_on = false } }
+        .Hold(s) => a.film.held = s.clone()
+    }
+}
+
+pub fn draw_film(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let f = a.film
+    if !f.on { return }
+    let say = v.spring("film-say", if f.say_on { 1.0 } else { 0.0 }, motion.REFLOW)
+    let title = v.spring("film-title", if f.title_on { 1.0 } else { 0.0 }, motion.DRIFT)
+    let press = v.spring("film-press", if f.pressed { 1.0 } else { 0.0 }, motion.SNAP)
+    v.stack("film", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if say > 0.01 {
+            let font = ui.Font.sized(19.0, SERIF_ITALIC)
+            let w = v.measure_text(f.say, font)
+            ink(mut v, f.say, (a.w - w) / 2.0, 20.0 + (1.0 - say) * 6.0, 19.0, SERIF_ITALIC, c.accent.with_alpha(ui.clamp01(say)))
+        }
+        if f.held.len() > 0 {
+            if a.tex.get_view(f.held) is .None {
+                block(mut v, f.x + 14.0, f.y + 16.0, 138.0, 34.0, c.text.with_alpha(0.92), 8.0)
+                ink(mut v, "\u{EB9F}", f.x + 24.0, f.y + 23.0, 17.0, ICONS, c.bg)
+                ink(mut v, f.held, f.x + 50.0, f.y + 23.5, 13.0, ui.FACE_REGULAR, c.bg)
+            }
+        }
+        v.stack("pointer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // An arrow with a light edge, a touch smaller while pressed.
+            let k = 1.0 - 0.12 * press
+            let shape = [(0.0f32, 0.0f32), (0.0, 17.0), (4.2, 13.2), (7.2, 19.6), (10.0, 18.3), (7.1, 12.1), (12.4, 11.8)]
+            for pass in 0..2u64 {
+                let col = if pass == 0 { ui.Color.from_rgb(0xffffff, 1.0) } else { ui.Color.from_rgb(0x15171b, 1.0) }
+                if pass == 0 {
+                    let line: Vec<(f32, f32)> = []
+                    for p in shape { line.push((f.x + p.0 * k, f.y + p.1 * k)) }
+                    line.push((f.x, f.y))
+                    v.tris(ink_mesh(line, 0.0, 0.0, 1.0, 3.2, col, true).view_of())
+                } else {
+                    for t in [(0u64, 1u64, 2u64), (0, 2, 5), (0, 5, 6), (2, 3, 4), (2, 4, 5)] {
+                        let (p, q, r) = (shape[t.0], shape[t.1], shape[t.2])
+                        v.tri(ui.engine.tri_solid(f.x + p.0 * k, f.y + p.1 * k, f.x + q.0 * k, f.y + q.1 * k, f.x + r.0 * k, f.y + r.1 * k, col, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
+                    }
+                }
+            }
+            v.spacer("s", .Fill, .Fill)
+        }
+        if title > 0.004 {
+            v.stack("title", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c.bg.with_alpha(ui.clamp01(title * 1.4))) }) }) { mut v =>
+                let lines = f.title.split("/")
+                let al = ui.clamp01(title * 1.6 - 0.5)
+                let big = ui.Font.sized(58.0, SERIF)
+                let w = v.measure_text(lines[0], big)
+                ink(mut v, lines[0], (a.w - w) / 2.0, a.h / 2.0 - 62.0 + (1.0 - title) * 14.0, 58.0, SERIF, c.text.with_alpha(al))
+                if lines.len() > 1 {
+                    let small = ui.Font.sized(20.0, SERIF_ITALIC)
+                    let w2 = v.measure_text(lines[1], small)
+                    ink(mut v, lines[1], (a.w - w2) / 2.0, a.h / 2.0 + 26.0 + (1.0 - title) * 10.0, 20.0, SERIF_ITALIC, c.accent.with_alpha(al))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+01-empty|700|<size 1060 720>
+02-writing|900|# A slow morning<cr><cr>The kettle takes its time and so do I. There is **nothing urgent** in this list, only *small things* worth keeping, and a `word` or two about the garden.<cr><cr>## Today<cr><cr>- [x] water the beans<cr>call Mira about the ladder<cr>read twenty pages of the long book, the one with the river in it that keeps coming back<cr><cr><cr>> The river is everywhere at once.<cr><cr><cr>See [the plan](https://example.com) for more.
+03-page|1200|<c-e>
+04-opening|60|<esc>:
+05-opening|20|
+06-launch|900|
+07-filter|900|the
+08-moved|900|<down><down>
+09-paper|1300|<esc><esc>:paper<cr>
+10-search|900|<c-e>gg/the
+11-night|1200|<esc><c-k>night<cr>
+12-notes|900|<c-s><c-n>A second note<esc><c-p>
+13-focus|1200|<esc><c-p><cr><c-.>
+14-narrow|1300|<c-.><size 420 660>
+15-narrow-launch|900|:

@@ -1,0 +1,8 @@
+01|700|<size 1060 720># A night walk<cr><cr>Four pictures, one road. **Who is walking, and why at night?**<cr><cr>- [x] find the pictures<cr>write a line under each<esc>
+02-stepping-back|70|<c- >
+03-board|900|
+04-dropped|1300|<drop film/pictures/bridge-0.jpg 700 120>
+05-ink|900|3<down 760 200><to 780 180><to 810 175><to 850 190><to 860 220><to 830 245><to 790 240><to 765 215><to 770 190><up-button>4<down 600 420><to 640 422><to 700 418><to 780 424><up-button>
+06-caption|1200|10z
+07-writing|900|<double 300 300>
+08-tools|900|<esc><esc>2

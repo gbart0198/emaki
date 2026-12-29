@@ -1,0 +1,191 @@
+namespace calm
+
+/// Types `keys` into `text` from the top (^ is Esc, ¶ Enter) and gives the text back with the cursor as |.
+fn after(text: str, keys: str) -> str {
+    let e = Editor.of(text)
+    press(mut e, keys)
+    show(e)
+}
+fn press(mut e: Editor, keys: str) {
+    for c in keys.chars() { e.key(if c == '¤' { Key { ch: K_ESC } } else if c == '¶' { Key { ch: K_ENTER } } else if c == '®' { Key { ch: 'r', ctrl: true } } else { Key { ch: c } }) }
+}
+fn show(e: Editor) -> str {
+    let out: Vec<str> = []
+    for i in 0..e.lines.len() {
+        let l = e.lines[i]
+        out.push(if i == e.cur.line { "${l[0..e.cur.col]}|${l[e.cur.col..l.len()]}" } else { l.clone() })
+    }
+    std.text.join(out, "/")
+}
+
+test "typing and leaving insert mode" {
+    assert after("", "ihello¤") == "hell|o"
+    assert after("", "ione¶two¤") == "one/tw|o"
+    assert after("ab", "A c¤") == "ab |c"
+    assert after("  ab", "Ix¤") == "  |xab"
+    assert after("a\nb", "ox¤") == "a/|x/b"
+    assert after("a\nb", "Ox¤") == "|x/a/b"
+}
+
+test "moving by words" {
+    assert after("one two, three", "w") == "one |two, three"
+    assert after("one two, three", "ww") == "one two|, three"
+    assert after("one two, three", "2W") == "one two, |three"
+    assert after("one two", "e") == "on|e two"
+    assert after("one two", "$$b") == "one |two"
+    assert after("one\n\ntwo", "ww") == "one//|two"
+    assert after("one\n  two", "w") == "one/  |two"
+    assert after("été là", "w") == "été |là"
+}
+
+test "moving elsewhere" {
+    assert after("a\nb\nc", "G") == "a/b/|c"
+    assert after("a\nb\nc", "2G") == "a/|b/c"
+    assert after("a\nb\nc", "Ggg") == "|a/b/c"
+    assert after("a(b)c", "fb") == "a(|b)c"
+    assert after("a.b.c", "f.;") == "a.b|.c"
+    assert after("a.b.c", "$$F.") == "a.b|.c"
+    assert after("a.b.c", "t.;") == "a.|b.c"
+    assert after("x (a (b) c)", "%") == "x (a (b) c|)"
+    assert after("a\nb\n\nc", "}") == "a/b/|/c"
+    assert after("long line\nab\nlong line", "$$jj") == "long line/ab/long lin|e"
+}
+
+test "operators" {
+    assert after("one two three", "dw") == "|two three"
+    assert after("one two three", "wdw") == "one |three"
+    assert after("one two", "wdw") == "one| "
+    assert after("one two three", "2dw") == "|three"
+    assert after("one two three", "d2w") == "|three"
+    assert after("one two", "cwsix¤") == "si|x two"
+    assert after("one two", "de") == "| two"
+    assert after("one two", "wd0") == "|two"
+    assert after("one two", "wD") == "one| "
+    assert after("a\nb\nc", "dd") == "|b/c"
+    assert after("a\nb\nc", "2dd") == "|c"
+    assert after("a\nb\nc", "dj") == "|c"
+    assert after("a\nb\nc", "dG") == "|"
+    assert after("a, b, c", "dt,") == "|, b, c"
+    assert after("a, b, c", "df,") == "| b, c"
+    assert after("one\n  two", "dw") == "|/  two"
+    assert after("a", ">>") == "  |a"
+    assert after("a\nb\n\nc", "d}") == "|/c"
+    assert after("one two", "ccx¤") == "|x"
+    assert after("Mix", "~~") == "mI|x"
+    assert after("mix it", "gUw") == "|MIX it"
+    assert after("abc", "rx") == "|xbc"
+    assert after("abc", "2x") == "|c"
+    assert after("a\n  b", "J") == "a| b"
+}
+
+test "text objects" {
+    assert after("say (hello you) now", "fhdi(") == "say (|) now"
+    assert after("say (hello you) now", "fhda(") == "say | now"
+    assert after("one two three", "wdaw") == "one |three"
+    assert after("one two three", "wciwx¤") == "one |x three"
+    assert after("a \"b c\" d", "ci\"x¤") == "a \"|x\" d"
+    assert after("**bold** it", "di*") == "**|** it"
+    assert after("a\nb\n\nc", "dap") == "|c"
+}
+
+test "copy and put" {
+    assert after("a\nb", "yyp") == "a/|a/b"
+    assert after("a\nb", "ddp") == "b/|a"
+    assert after("a\nb", "yyP") == "|a/a/b"
+    assert after("ab", "xp") == "b|a"
+    assert after("one two", "yiwwP") == "one on|etwo"
+    assert after("ab", "ylp3p") == "aaaa|ab"
+}
+
+test "undo, redo, again" {
+    assert after("abc", "xxu") == "|bc"
+    assert after("abc", "xxuu") == "|abc"
+    assert after("abc", "xxuu®") == "|bc"
+    assert after("a b c d", "dw..") == "|d"
+    assert after("a\nb", "Ax¤j.") == "ax/b|x"
+    assert after("abcd", "x3.") == "|"
+    assert after("", "ione¤u") == "|"
+}
+
+test "visual" {
+    assert after("abcd", "lvld") == "a|d"
+    assert after("a\nb\nc", "Vjd") == "|c"
+    assert after("abcd", "vly$$p") == "abcda|b"
+    assert after("one two", "yiwwviwp") == "one on|e"
+    assert after("one two", "wviwcx¤") == "one |x"
+    assert after("ab", "vU") == "|Ab"
+    assert after("a\nb", "yyjVp") == "a/|a"
+    assert after("a", "yyVp") == "|a"
+}
+
+test "search" {
+    let e = Editor.of("one two\nTwo one")
+    e.query = "two"
+    e.keys("n")
+    assert show(e) == "one |two/Two one"
+    e.keys("n")
+    assert show(e) == "one two/|Two one"
+    e.keys("n")
+    assert show(e) == "one |two/Two one"
+    e.keys("N")
+    assert show(e) == "one two/|Two one"
+    assert after("ab x ab", "*") == "ab x |ab"
+}
+
+test "lists go on" {
+    assert after("- a", "A¶b¤") == "- a/- |b"
+    assert after("- [x] a", "A¶b¤") == "- [x] a/- [ ] |b"
+    assert after("9. a", "A¶b¤") == "9. a/10. |b"
+    assert after("- a", "A¶¶b¤") == "- a/|b"
+}
+
+test "rows of long lines" {
+    let w = wrap("aaaa bbbb cccc", .Text, 9)
+    assert w.len() == 2
+    assert w[0].to == 10
+    let l = wrap("- aaaa bbbb cccc", .List, 9)
+    assert l[1].x == 2
+    let e = Editor.of("aaaa bbbb cccc\nx")
+    e.cols = 9
+    e.lay()
+    e.keys("lj")
+    assert show(e) == "aaaa bbbb c|ccc/x"
+    e.keys("j")
+    assert show(e) == "aaaa bbbb cccc/|x"
+    e.keys("k")
+    assert show(e) == "aaaa bbbb c|ccc/x"
+    assert wrap("", .Text, 9).len() == 1
+}
+
+test "looks" {
+    let s = spans_of("a **b** `c` [d](e)", .Text)
+    let bold: Vec<Span> = []
+    for x in s { if x.look.bold { bold.push(x) } }
+    assert bold.len() == 1
+    assert bold[0].from == 4
+    let at: u64 = 0
+    for x in s { assert x.from == at; at = x.to }
+    assert at == 18
+    assert spans_of("snake_case_name", .Text).len() == 1
+    assert kind_of("# hi", false) == .Heading(1)
+    assert kind_of("#hi", false) == .Text
+    assert kind_of("---", false) == .Rule
+    assert title_of(["", "## Hello"]) == "Hello"
+}
+
+test "random keys never break it" {
+    let seed: u64 = 7
+    let keys = "hjklwbeWBE0^$$GgdcyxXpPuUrftFT;,%nN*vVoOiIaA~J><.{}()\"'`/zD CSsY123 ab\n"
+    let e = Editor.of("# One\n\nsome (text) here — é\n- a\n- [ ] b\n\n```\ncode\n```")
+    for i in 0..60000u64 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        let r = seed >> 33
+        let k = if r % 9 == 0 { Key { ch: K_ESC } } else if r % 41 == 0 { Key { ch: K_BS } } else if r % 43 == 0 { Key { ch: 'r', ctrl: true } } else { Key { ch: keys.byte((r / 50) % keys.len()).to_u32() } }
+        e.key(if k.ch == '\n' { Key { ch: K_ENTER } } else { k })
+        e.ask = .None
+        if e.lines.len() > 60 || e.text().len() > 4000 { e = Editor.of("# One\n\nsome (text) here — é") }
+        assert e.cur.line < e.lines.len()
+        assert e.lines[e.cur.line].is_char_boundary(e.cur.col)
+        if i % 500 == 0 { e.query = "e" }
+    }
+}

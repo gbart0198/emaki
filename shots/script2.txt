@@ -1,0 +1,8 @@
+01-heading|700|<size 1060 720># A slow morning<cr><cr>The kettle takes its time.<esc>gg4l
+02-open-a|45|:
+03-open-b|30|
+04-open-c|30|
+05-open-d|40|
+06-open-e|500|
+07-table|1300|<esc><c-e>Go<cr>```<cr>let tea = pour(cup)<cr>```<cr><cr>| Plant | Water | <cr>|---|--:|<cr>| Beans | 2 l |<cr>| Fig, the big one by the wall | 10 l |<cr><cr>1. first<cr>second<cr><cr><cr>日本語 and é, — 🌱 ok
+08-paper-launch|1200|<esc>:paper<cr><c-k>

@@ -1,0 +1,7 @@
+01|700|<size 1060 720># A night walk<cr>hello<esc><c- >
+02|900|<drop film/pictures/bridge-0.jpg 200 120>
+03|900|<drop film/pictures/rain-0.jpg 900 160>
+04|900|<drop film/pictures/snow-0.jpg 900 560>
+05|300|<c-g>
+06|500|
+07|900|
