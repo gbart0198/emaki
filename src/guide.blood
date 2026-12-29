@@ -1,6 +1,9 @@
 /// What an agent needs to know. `emaki guide` prints it, and an agent asked from the board gets it with the question.
 namespace emaki
 
+/// The same as in package.blood; build.sh makes sure of it.
+pub const VERSION: str = "0.0.3"
+
 pub fn guide() -> str {
     """
 Emaki is a notes app. A note is a Markdown page with a board around it: blocks of writing, pictures, drawings, and arrows

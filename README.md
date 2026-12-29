@@ -4,13 +4,12 @@
 
 **[Watch it with sound](film/launch.mp4)** (53 seconds): one level, from its first line of dialogue to a map.
 
-<sub>The agent and the arrows between blocks are being tested on the [`agents`](https://github.com/gbart0198/emaki/tree/agents) branch and are not in `main` yet.</sub>
-
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
 
-[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
+[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha (0.0.3): Windows only, and
+there is no download yet, so [build it](#working-on-it) first.
 
 Then start `dist/Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
@@ -84,6 +83,7 @@ text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl
 . ./env.sh                      # Blood and Clang on the path
 blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
+sh release.sh                   # the same as a zip in release/, signed when SIGN_CERT names a certificate
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
