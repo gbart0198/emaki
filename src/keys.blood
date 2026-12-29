@@ -243,9 +243,10 @@ pub fn mode_name(mode: u8) -> str { if mode == 'n' { "normal" } else if mode == 
 /// The keys there are from the start, the most useful of each mode first.
 priv fn built_in() -> Vec<Bind> {
     let all: Vec<(u8, str, str, Cmd)> = [
-        ('b', "1, v", "Pointer", .UseTool(0)), ('b', "2, t", "Writing", .UseTool(1)), ('b', "3, m", "Marker", .UseTool(2)), ('b', "4, n", "Highlighter", .UseTool(3)), ('b', "5, e", "Eraser", .UseTool(4)), ('b', "6, a", "Arrow", .UseTool(5)),
+        ('b', "1, v", "Pointer", .UseTool(0)), ('b', "2, t", "Writing", .UseTool(1)), ('b', "3, m", "Marker", .UseTool(2)), ('b', "4, n", "Highlighter", .UseTool(3)), ('b', "5, e", "Eraser", .UseTool(4)), ('b', "6, a", "Arrow", .UseTool(5)), ('b', "7, p", "Hand: drag to move around", .UseTool(6)),
+        ('b', "Space drag, Right drag", "Move around, any tool", .Nothing), ('b', "0", "See everything", .SeeAll), ('b', "←, ↓, ↑, →", "Move around, or the chosen blocks", .Nothing), ('b', "Ctrl wheel", "Closer, further away", .Nothing), ('b', "Ctrl drag", "Move blocks without snapping", .Nothing),
         ('b', "c", "Next colour", .Nothing), ('b', "i, Enter", "Write in the chosen block", .Nothing), ('b', "o", "Write under the chosen block", .Nothing), ('b', "h j k l", "Choose the next block", .Nothing), ('b', "H J K L", "Move the chosen blocks", .Nothing),
-        ('b', "u, Ctrl R", "Undo, redo", .Nothing), ('b', "x", "Delete", .Nothing), ('b', "0, z", "See everything", .SeeAll), ('b', "r", "Name a block, label an arrow", .Name), ('b', "Ctrl D", "Duplicate", .Nothing), ('b', "Ctrl A", "Choose all", .Nothing), ('b', "+, -", "Closer, further away", .Nothing), ('b', "Esc", "Back to the pointer", .Nothing),
+        ('b', "u, Ctrl R", "Undo, redo", .Nothing), ('b', "x", "Delete", .Nothing), ('b', "z", "Closer to the chosen blocks", .Nothing), ('b', "r", "Name a block, label an arrow", .Name), ('b', "Ctrl D", "Duplicate", .Nothing), ('b', "Ctrl A", "Choose all", .Nothing), ('b', "+, -", "Closer, further away", .Nothing), ('b', "Esc", "Back to the pointer", .Nothing),
         ('n', "i, a", "Write before, after the cursor", .Nothing), ('n', "o, O", "Write on a new line below, above", .Nothing), ('n', "h j k l", "Left, down, up, right", .Nothing), ('n', "w, b, e", "By words", .Nothing), ('n', "0, $$", "Start, end of the line", .Nothing), ('n', "gg, G", "Start, end of the note", .Nothing),
         ('n', "d, c, y", "Delete, change, copy: then where to", .Nothing), ('n', "dd, cc, yy", "The same for the whole line", .Nothing), ('n', "p, P", "Put it after, before", .Nothing), ('n', "u, Ctrl R", "Undo, redo", .Nothing), ('n', "v, V", "Select letters, lines", .Nothing), ('n', "/, n, N", "Search, next, last", .Nothing), ('n', ".", "Do it again", .Nothing), ('n', ":", "Commands", .Nothing),
         ('n', "x, r, ~", "Delete, replace a letter, its case", .Nothing), ('n', "f, t", "To a letter on the line", .Nothing), ('n', "{, }", "By paragraphs", .Nothing), ('n', "Ctrl D, Ctrl U", "Half a page down, up", .Nothing), ('n', ">>, <<", "Indent more, less", .Nothing), ('n', "J", "Join lines", .Nothing), ('n', "zz, zt, zb", "Line to the middle, top, bottom", .Nothing),
@@ -256,7 +257,7 @@ priv fn built_in() -> Vec<Bind> {
     [Bind { mode: b.0, keys: b.1.clone(), what: b.2.clone(), cmd: b.3 } for b in all]
 }
 
-/// All keys, the person's own first. With `mode` only those that work in it.
+/// All keys: those that work everywhere, then the person's own, then those of each mode. With `mode` only those that work in it.
 pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
     let out: Vec<Bind> = []
     for m in k.maps {
@@ -294,8 +295,12 @@ pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
         }
         if left.len() > 0 { out.push(Bind { mode: b.mode, keys: std.text.join(left, ", "), what: b.what.clone(), cmd: b.cmd }) }
     }
-    if mode is .None { for c in commands() { if c.2.starts_with("Ctrl") || c.2.starts_with("F1") { out.push(Bind { mode: 0, keys: c.2.clone(), what: c.1.clone(), cmd: c.0 }) } } }
-    out
+    if mode is .Some(_) { return out }
+    // What works everywhere comes before everything that is for one mode.
+    let all: Vec<Bind> = [Bind { mode: 0, keys: "Ctrl K", what: "Commands: everything Emaki can do" }]
+    for c in commands() { if c.2.starts_with("Ctrl") || c.2.starts_with("F1") { all.push(Bind { mode: 0, keys: c.2.clone(), what: c.1.clone(), cmd: c.0 }) } }
+    for b in out { all.push(b.clone()) }
+    all
 }
 
 /// For the list: those with all the words in what they do, their keys or their mode.

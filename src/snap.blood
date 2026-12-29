@@ -1,0 +1,87 @@
+/// Blocks that are moved by hand fall in line with those around them: with their edges and middles, and with the quarters of
+/// their sides. Ctrl lets go of all that for as long as it is held.
+namespace emaki
+
+/// Where a line came from: an edge, the middle, or a quarter of the side.
+@derive(Copy, Eq) pub enum Mark4 { Edge, Middle, Quarter, ThreeQuarters }
+
+/// A line to show, on the board. `upright` ones stand at x = `at`, from y = `from` to `to`. `spot` is the point of the other
+/// block that it goes through.
+@derive(Copy) pub struct Guide { pub upright: bool, pub at: f32, pub from: f32, pub to: f32, pub spot: f32, pub mark: Mark4 }
+
+pub struct Snapped { pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub guides: Vec<Guide> = [] }
+
+/// How near is near, in points of the window. The quarters pull less, or there would be no way between them.
+const NEAR: f32 = 7.0
+const NEAR_QUARTER: f32 = 4.5
+
+priv fn marks(from: f32, to: f32) -> Vec<(f32, Mark4)> { [(from, .Edge), (to, .Edge), ((from + to) / 2.0, .Middle), (from + (to - from) * 0.25, .Quarter), (from + (to - from) * 0.75, .ThreeQuarters)] }
+
+/// The smallest step that brings one of `mine` onto a line of the others.
+priv fn step(mine: Vec<f32>, others: Vec<(f32, f32)>, zoom: f32) -> Option<f32> {
+    let best: Option<(f32, f32)> = .None
+    for o in others {
+        for m in marks(o.0, o.1) {
+            let quarter = m.1 is .Quarter | .ThreeQuarters
+            for x in mine {
+                let d = m.0 - x
+                if d.abs() * zoom > (if quarter { NEAR_QUARTER } else { NEAR }) { continue }
+                // At the same distance an edge or a middle wins.
+                let cost = d.abs() * zoom + (if quarter { 1.5 } else { 0.0 })
+                if best is .Some(b) { if cost < b.0 { best = .Some((cost, d)) } } else { best = .Some((cost, d)) }
+            }
+        }
+    }
+    if best is .Some(b) { .Some(b.1) } else { .None }
+}
+
+/// The lines that hold now, one for each place.
+priv fn lines(upright: bool, mine: Vec<f32>, a0: f32, a1: f32, others: Vec<(f32, f32, f32, f32)>, mut out: Vec<Guide>) {
+    for x in mine {
+        let g: Option<Guide> = .None
+        for o in others {
+            for m in marks(o.0, o.1) {
+                if (m.0 - x).abs() > 0.05 { continue }
+                let quarter = m.1 is .Quarter | .ThreeQuarters
+                let one = Guide { upright, at: x, from: lo(a0, o.2), to: hi(a1, o.3), spot: if a1 < o.2 { o.2 } else if a0 > o.3 { o.3 } else { (o.2 + o.3) / 2.0 }, mark: m.1 }
+                if g is .Some(h) { g = .Some(Guide { from: lo(h.from, one.from), to: hi(h.to, one.to), spot: if quarter { h.spot } else { one.spot }, mark: if quarter { h.mark } else { m.1 }, ..h }) } else { g = .Some(one) }
+            }
+        }
+        if g is .Some(h) { out.push(h) }
+    }
+}
+
+/// How far `me` goes to be in line. `xs` and `ys` say which of its lines count: from 0, its beginning, to 1, its end.
+pub fn snap(me: Area, xs: Vec<f32>, ys: Vec<f32>, others: Vec<Area>, zoom: f32) -> Snapped {
+    let out = Snapped {}
+    let across: Vec<f32> = [me.x0 + (me.x1 - me.x0) * k for k in xs]
+    let down: Vec<f32> = [me.y0 + (me.y1 - me.y0) * k for k in ys]
+    if step(across, [(o.x0, o.x1) for o in others], zoom) is .Some(d) { out.dx = d }
+    if step(down, [(o.y0, o.y1) for o in others], zoom) is .Some(d) { out.dy = d }
+    // Only once it stands where it stays can be said what it is in line with.
+    lines(true, [x + out.dx for x in across], me.y0 + out.dy, me.y1 + out.dy, [(o.x0, o.x1, o.y0, o.y1) for o in others], mut out.guides)
+    lines(false, [y + out.dy for y in down], me.x0 + out.dx, me.x1 + out.dx, [(o.y0, o.y1, o.x0, o.x1) for o in others], mut out.guides)
+    out
+}
+
+/// The blocks to fall in line with: those in sight that are not being moved. Loose drawings have no edges to speak of.
+pub fn App.neighbours(a: App) -> Vec<Area> {
+    let out: Vec<Area> = []
+    let (p, q) = (a.to_board(0.0, 0.0), a.to_board(a.w, a.h))
+    for b in a.desk.board.blocks {
+        if !a.there(b) || a.is_picked(b.id) || b.what is .Ink { continue }
+        let r = Area { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + a.high(b) }
+        if r.x1 > p.0 && r.x0 < q.0 && r.y1 > p.1 && r.y0 < q.1 { out.push(r) }
+    }
+    out
+}
+/// What is being moved, taken together.
+pub fn App.moved_area(a: App) -> Option<Area> {
+    let out: Option<Area> = .None
+    for b in a.desk.board.blocks {
+        if !a.there(b) || !a.is_picked(b.id) { continue }
+        let r = Area { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + a.high(b) }
+        out = if out is .Some(o) { .Some(Area { x0: lo(o.x0, r.x0), y0: lo(o.y0, r.y0), x1: hi(o.x1, r.x1), y1: hi(o.y1, r.y1) }) } else { .Some(r) }
+    }
+    out
+}

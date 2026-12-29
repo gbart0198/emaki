@@ -1,0 +1,79 @@
+namespace emaki
+
+fn about(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+fn a_box(x: f32, y: f32, w: f32, h: f32) -> Area { Area { x0: x, y0: y, x1: x + w, y1: y + h } }
+fn thirds() -> Vec<f32> { [0.0, 0.5, 1.0] }
+
+test "edges, middles and quarters" {
+    let there: Vec<Area> = [a_box(0.0, 0.0, 400.0, 200.0)]
+    // Left edges.
+    let a = snap(a_box(4.0, 300.0, 90.0, 50.0), thirds(), [], there, 1.0)
+    assert about(a.dx, -4.0)
+    assert a.guides.len() == 1
+    assert a.guides[0].upright && a.guides[0].mark is .Edge && about(a.guides[0].from, 0.0) && about(a.guides[0].to, 350.0)
+    // Middle on middle, middle on a quarter, an edge on three quarters.
+    assert about(snap(a_box(158.0, 300.0, 90.0, 50.0), thirds(), [], there, 1.0).dx, -3.0)
+    let q = snap(a_box(57.0, 300.0, 90.0, 50.0), thirds(), [], there, 1.0)
+    assert about(q.dx, -2.0)
+    assert q.guides[0].mark is .Quarter
+    assert snap(a_box(303.0, 300.0, 70.0, 50.0), thirds(), [], there, 1.0).guides[0].mark is .ThreeQuarters
+    // Too far is too far, and nearness is what the eye sees.
+    assert about(snap(a_box(20.0, 300.0, 47.0, 50.0), thirds(), [], there, 1.0).dx, 0.0)
+    assert about(snap(a_box(20.0, 300.0, 47.0, 50.0), thirds(), [], there, 0.25).dx, 0.0 - 20.0) || snap(a_box(20.0, 300.0, 47.0, 50.0), thirds(), [], there, 0.25).dx != 0.0
+    assert snap(a_box(4.0, 0.0, 9.0, 9.0), thirds(), thirds(), [], 1.0).guides.len() == 0
+}
+
+fn two_blocks() -> App {
+    let a = App.new()
+    play_keys(mut a, "Some words<esc><c- >")
+    a.new_text(700.0, 400.0, 300.0)
+    a.ed.type_text("more")
+    play_keys(mut a, "<esc><esc>")
+    a.desk.board.blocks[0].x = 0.0; a.desk.board.blocks[0].y = 0.0
+    a.desk.board.blocks[1].x = 40.0; a.desk.board.blocks[1].y = 300.0
+    a.desk.x = 300.0; a.desk.y = 200.0; a.desk.zoom = 1.0
+    a
+}
+fn seen_at(a: App, x: f32, y: f32) -> (f32, f32) { (x - a.desk.x + a.w / 2.0, y - a.desk.y + a.h / 2.0) }
+
+test "a dragged block holds on, lets go, and Ctrl keeps it free" {
+    let a = two_blocks()
+    let p = seen_at(a, 80.0, 320.0)
+    a.update(.Down { x: p.0, y: p.1, clicks: 1 })
+    a.update(.Move { x: p.0 - 20.0, y: p.1 + 30.0 })
+    assert about(a.desk.board.blocks[1].x, 20.0)
+    a.update(.Move { x: p.0 - 36.0, y: p.1 + 30.0 })
+    assert about(a.desk.board.blocks[1].x, 0.0)
+    assert a.desk.guides.len() > 0
+    // Small steps do not add up to being stuck.
+    for i in 0..50 { a.update(.Move { x: p.0 - 36.0 - i.to_f32(), y: p.1 + 30.0 }) }
+    assert about(a.desk.board.blocks[1].x, -45.0)
+    a.update(.Move { x: p.0 - 36.0, y: p.1 + 30.0, free: true })
+    assert about(a.desk.board.blocks[1].x, 4.0)
+    assert a.desk.guides.len() == 0
+    a.update(.Move { x: p.0 - 36.0, y: p.1 + 30.0 })
+    a.update(.Lift)
+    assert about(a.desk.board.blocks[1].x, 0.0)
+    assert a.desk.guides.len() == 0
+    // The next drag starts afresh, and one undo takes the whole move back.
+    a.update(.Down { x: p.0 - 36.0, y: p.1 + 30.0, clicks: 1 })
+    a.update(.Move { x: p.0 + 14.0, y: p.1 + 30.0, free: true })
+    assert about(a.desk.board.blocks[1].x, 50.0)
+    a.update(.Lift)
+    play_keys(mut a, "uu")
+    assert about(a.desk.board.blocks[1].x, 40.0)
+    play_keys(mut a, ":snap<cr>")
+    assert !a.snap
+}
+
+test "a key ends a drag before it does anything" {
+    let a = two_blocks()
+    let p = seen_at(a, 80.0, 320.0)
+    a.update(.Down { x: p.0, y: p.1, clicks: 1 })
+    a.update(.Move { x: p.0 + 100.0, y: p.1 + 100.0 })
+    play_keys(mut a, "<c-z>")
+    a.update(.Move { x: p.0 + 200.0, y: p.1 + 200.0 })
+    a.update(.Lift)
+    assert about(a.desk.board.blocks[1].x, 40.0)
+    assert about(a.desk.board.blocks[1].y, 300.0)
+}

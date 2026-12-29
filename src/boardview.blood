@@ -115,6 +115,26 @@ pub fn draw_board(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, away: f32, scr
             let (x0, y0) = ((lo(x, p.0) - mx) * zoom + a.w / 2.0, (lo(y, p.1) - my) * zoom + a.h / 2.0)
             at(mut v, "around", ui.Rect.new(x0, y0, (x - p.0).abs() * zoom, (y - p.1).abs() * zoom), ui.Style { bg: .Some(c.accent.with_alpha(0.10)), border_w: 1.0, border: .Some(c.accent.with_alpha(0.5)), radius: 4.0 }) { mut _v => }
         }
+        // In a place of its own, or it would lie under the blocks.
+        v.stack("guides", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for g in d.guides {
+                // Upright, the line stands at an x and runs along y; level, the other way round.
+                let (ax, ay) = (a.w / 2.0 - mx * zoom, a.h / 2.0 - my * zoom)
+                let (one, along) = if g.upright { (ax, ay) } else { (ay, ax) }
+                let (at, from, to, spot) = (std.f32.round(g.at * zoom + one), g.from * zoom + along, g.to * zoom + along, g.spot * zoom + along)
+                let line = c.accent.with_alpha(0.85)
+                if g.upright { block(mut v, at - 0.75, from - 8.0, 1.5, to - from + 16.0, line, 0.0) } else { block(mut v, from - 8.0, at - 0.75, to - from + 16.0, 1.5, line, 0.0) }
+                // The middle and the quarters say so; an edge can be seen.
+                let name: str = match g.mark { .Edge => "", .Middle => "1/2", .Quarter => "1/4", .ThreeQuarters => "3/4" }
+                if name.len() > 0 {
+                    let (sx, sy) = if g.upright { (at, spot) } else { (spot, at) }
+                    block(mut v, sx - 3.0, sy - 3.0, 6.0, 6.0, c.accent, 3.0)
+                    block(mut v, sx + 7.0, sy + 6.0, 30.0, 17.0, c.bg.with_alpha(0.85), 8.0)
+                    ink(mut v, name, sx + 11.0, sy + 6.5, 11.0, MONO, c.accent)
+                }
+            }
+            v.spacer("s", .Fill, .Fill)
+        }
         let any = false
         for b in d.board.blocks { if a.there(b) { any = true } }
         if !any {
@@ -265,7 +285,7 @@ priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z
         shadow_blur: if b.what is .Ink { 0.0 } else { (14.0 + 26.0 * lift) * hi(z, 0.4) }
         shadow_dy: (4.0 + 12.0 * lift) * hi(z, 0.4)
         shadow_alpha: if b.what is .Ink { 0.0 } else { (if light { 0.10 } else { 0.24 }) + 0.12 * lift }
-        scale: (1.0 + 0.012 * lift) * (0.96 + 0.04 * come)
+        scale: 0.96 + 0.04 * come
         opacity: ui.clamp01(come * 1.3), group_opacity: come < 0.99
         border_w: if b.by.len() > 0 && !(b.what is .Ink) { 1.0 } else { 0.0 }, border: .Some(c.accent.with_alpha(0.4))
     }
@@ -303,7 +323,7 @@ pub fn draw_bar(mut v: ui.View<Msg>, a: App, c: Inks, away: f32) {
     let d = a.desk
     let light = c.bg.r > 0.5
     let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
-    let tool: u64 = match d.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5 }
+    let tool: u64 = match d.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5, .Hand => 6 }
     let mark = v.spring("tool", tool.to_f32(), motion.POP)
     let color = if d.tool is .Highlighter { d.light } else { d.color }
     let dot = v.spring("color", color.to_f32(), motion.POP)
@@ -317,17 +337,17 @@ pub fn draw_bar(mut v: ui.View<Msg>, a: App, c: Inks, away: f32) {
     let st = ui.Style { bg: .Some(face), radius: BAR_H / 2.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.08)), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: if light { 0.14 } else { 0.36 }, opacity: ui.clamp01(away * 1.4) }
     at(mut v, "bar", ui.Rect.new(x, y + (1.0 - away) * 36.0, cell * BAR_CELLS.to_f32() + 12.0, BAR_H), st) { mut v =>
         block(mut v, 6.0 + mark * cell + (cell - 36.0) / 2.0, 6.0, 36.0, 36.0, c.accent.with_alpha(0.22), 18.0)
-        // Pointer, letters, marker, highlighter, eraser, arrow, picture, as Windows draws them.
-        let icons = ["\u{E8B0}", "\u{E8D2}", "\u{E70F}", "\u{E7E6}", "\u{E75C}", "\u{E72A}", "\u{EB9F}"]
-        for i in 0..7u64 {
+        // Pointer, letters, marker, highlighter, eraser, arrow, hand, picture, as Windows draws them.
+        let icons = ["\u{E8B0}", "\u{E8D2}", "\u{E70F}", "\u{E7E6}", "\u{E75C}", "\u{E72A}", "\u{E7C2}", "\u{EB9F}"]
+        for i in 0..TOOLS + 1 {
             let col = if i == tool { c.text } else { c.muted }
             ink(mut v, icons[i], 6.0 + (i.to_f32() + 0.5) * cell - 9.0, 13.5, 18.0, ICONS, col)
         }
-        block(mut v, 6.0 + cell * 7.0 - 0.5, 14.0, 1.0, 20.0, c.text.with_alpha(0.12), 0.0)
+        block(mut v, 6.0 + cell * 8.0 - 0.5, 14.0, 1.0, 20.0, c.text.with_alpha(0.12), 0.0)
         for i in 0..COLORS {
-            let mx = 6.0 + (i.to_f32() + 7.5) * cell
+            let mx = 6.0 + (i.to_f32() + 8.5) * cell
             let r = 7.0
-            if i == color { block(mut v, 6.0 + (dot + 7.5) * cell - 12.0, 12.0, 24.0, 24.0, c.text.with_alpha(0.16 * inky), 12.0) }
+            if i == color { block(mut v, 6.0 + (dot + 8.5) * cell - 12.0, 12.0, 24.0, 24.0, c.text.with_alpha(0.16 * inky), 12.0) }
             block(mut v, mx - r, 24.0 - r, r * 2.0, r * 2.0, pen(c, i).with_alpha(if d.tool is .Highlighter { 0.6 } else { 0.55 + 0.45 * inky }), r)
         }
     }

@@ -2,7 +2,7 @@
 namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
-    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled,  Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled,  Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Snap, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
     /// Something shown that cannot be done from a list.
     Nothing
     /// A tool of the board, in the order of its bar.
@@ -30,6 +30,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Board, "Board or page", "Ctrl Space", "b board"),
         (.Picture, "Add a picture…", "", "image picture"),
         (.Tidy, "Tidy up the board", "Ctrl G", "tidy"),
+        (.Snap, "Snap blocks to each other", "", "snap"),
         (.SeeAll, "See the whole board", "", "all"),
         (.UseTool(0), "Board: pointer", "1", "pointer"),
         (.UseTool(1), "Board: writing", "2", "writing"),
@@ -37,6 +38,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.UseTool(3), "Board: highlighter", "4", "highlighter"),
         (.UseTool(4), "Board: eraser", "5", "eraser"),
         (.UseTool(5), "Board: arrow", "6", "arrow"),
+        (.UseTool(6), "Board: hand, to move around", "7", "hand"),
         (.Ask, "Ask an agent…", "Ctrl J", "ask agent"),
         (.Preview, "Show page beside the text", "Ctrl E", "pre preview"),
         (.Focus, "Focus on one paragraph", "Ctrl .", "focus"),

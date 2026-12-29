@@ -36,17 +36,22 @@ Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment a
 
 | Keys on the board | |
 |---|---|
-| `1`–`6` | pointer, writing, marker, highlighter, eraser, arrow (also `v t m n e a`); `c` next colour |
+| `1`–`7` | pointer, writing, marker, highlighter, eraser, arrow, hand (also `v t m n e a p`); `c` next colour |
 | `h j k l`, arrows or `H J K L` | choose the next block, move the chosen ones |
 | Enter or double-click, Esc Esc | write in a block, leave it |
 | `r`, or Enter on an arrow | name a block, label an arrow |
 | `o` | write right under the chosen block, for a caption |
 | `x`, `u`, Ctrl R, Ctrl D, Ctrl A | delete, undo, redo, duplicate, choose all |
-| wheel, Ctrl wheel, Space or middle button and drag, `0` | move, zoom, move, see everything |
+| the hand, or drag with Space, the right or the middle button | move the board |
+| wheel, Shift wheel, arrow keys with nothing chosen | move it too |
+| Ctrl wheel, `0`, `z` | zoom, see everything, go to the chosen blocks |
 | Ctrl G | tidy the blocks into rows |
 
 Drag with the arrow tool from one block to another; the arrow holds on to both when they move. Let go on the bare board and
 it leads to a new block. `:scale` says what a step of the dots stands for, such as `1 m`, for boards that are plans.
+
+Blocks you move or widen by hand snap to those around them: edges, middles, and the quarters of their sides, with a line that shows it.
+Hold Ctrl to move freely; `:snap` turns it off.
 
 Marker and highlighter stick to the picture or text they are drawn on. Blocks and pictures are kept in `Name.files` beside `Name.md`.
 
@@ -101,9 +106,9 @@ bmap <leader>a :all<CR>
 like mean the same here. `<Cmd>name<CR>` runs a command without leaving insert mode. Not there: `<expr>`, Alt keys, scripts.
 Put comments on lines of their own.
 
-`:keybinds` shows every key, yours first; search it by word, key or mode. Rest the pointer on the name of the mode at the bottom left for
+`:keybinds` shows every key: first those that work everywhere, then yours, then each mode's; search it by word, key or mode. Rest the pointer on the name of the mode at the bottom left for
 the keys of that mode, or on a button of the board's bar for its key. The tools of the board are commands too (`:pointer`, `:writing`,
-`:marker`, `:highlighter`, `:eraser`, `:arrow`), so `bmap q :marker<CR>` puts the marker on `q`.
+`:marker`, `:highlighter`, `:eraser`, `:arrow`, `:hand`), so `bmap q :marker<CR>` puts the marker on `q`.
 
 ## Working on it
 
@@ -112,7 +117,7 @@ the keys of that mode, or on a button of the board's bar for its key. The tools 
 blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
 sh release.sh                   # setup and zip in release/ (needs Inno Setup 6), signed when SIGN_CERT names a certificate
-git push origin v0.0.5          # a tag makes a release on GitHub; it says what is in notes/v0.0.5.md
+git push origin v0.0.6          # a tag makes a release on GitHub; it says what is in notes/v0.0.6.md
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
@@ -125,6 +130,7 @@ git push origin v0.0.5          # a tag makes a release on GitHub; it says what 
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
+| `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |
 | `src/sound.blood`, `native/emaki_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |

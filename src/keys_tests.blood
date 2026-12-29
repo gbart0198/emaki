@@ -124,9 +124,15 @@ test "all keys can be seen and searched" {
     let a = with("imap jj <Esc>\nbmap v :marker<CR>\nnmap <Space>e :preview<CR>")
     play_keys(mut a, "<esc>:keybinds<cr>")
     assert a.open
-    assert a.launch.found[0].hint == "jj"
-    assert a.launch.found[0].title == "Stop writing"
-    assert a.launch.found[2].hint == "Space e"
+    // What works everywhere is on top, then the person's own.
+    assert a.launch.found[0].hint == "Ctrl K"
+    let first: u64 = 0
+    while a.launch.found[first].tag == "anywhere" { first += 1 }
+    assert first > 10
+    assert a.launch.found[first].hint == "jj"
+    assert a.launch.found[first].title == "Stop writing"
+    assert a.launch.found[first + 2].hint == "Space e"
+    for i in first..a.launch.found.len() { assert a.launch.found[i].tag != "anywhere" }
     // Nothing happens to a key that is only shown.
     play_keys(mut a, "<cr>")
     assert a.open
@@ -185,4 +191,44 @@ test "a command from a map uses up counts and operators" {
     play_keys(mut a, "dQw")
     assert a.ed.text() == "bcdef"
     for b in a.keys.binds(.Some('n')) { if b.what == "Left, down, up, right" { assert b.keys == "j k l" } }
+}
+
+test "moving the board" {
+    let a = with("")
+    play_keys(mut a, "Some words<esc><c- >")
+    assert !a.cut_off()
+    // The hand moves the view and nothing else, whatever is under it.
+    play_keys(mut a, "7")
+    assert a.mode_label() == "board · hand"
+    let (x, first) = (a.desk.x, a.desk.board.blocks[0].x)
+    a.update(.Down { x: 530.0, y: 340.0, clicks: 1 })
+    a.update(.Move { x: 100.0, y: 340.0 })
+    a.update(.Lift)
+    assert a.desk.x > x + 300.0
+    assert a.desk.board.blocks[0].x == first
+    assert a.desk.board.blocks.len() == 1
+    play_keys(mut a, "v0")
+    assert !a.cut_off()
+    // So does the right button with any tool.
+    play_keys(mut a, "3")
+    a.update(.Down { x: 530.0, y: 340.0, clicks: 1, button: 1 })
+    a.update(.Move { x: 1300.0, y: 340.0 })
+    a.update(.Lift)
+    assert a.desk.board.blocks[0].ink.len() == 0
+    assert a.cut_off()
+    // The hint is there, and a click on it brings everything back.
+    assert a.nudged()
+    let (nx, ny, w) = a.nudge_place()
+    assert nx >= 0.0 && nx + w <= a.w
+    a.update(.Down { x: nx + 20.0, y: ny + 10.0, clicks: 1 })
+    a.update(.Lift)
+    assert !a.cut_off()
+    // Arrow keys: the view with nothing chosen, the block when one is.
+    play_keys(mut a, "v<esc>")
+    let was = a.desk.y
+    play_keys(mut a, "<down>")
+    assert a.desk.y > was
+    let by = a.desk.board.blocks[0].y
+    play_keys(mut a, "j<down>")
+    assert a.desk.board.blocks[0].y > by
 }

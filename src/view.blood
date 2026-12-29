@@ -26,11 +26,13 @@ pub fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, r
 priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let m = e.mods
     match move e.kind {
-        .Down { button, clicks } => if button is .Right { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left { 0 } else { 1 }, shift: m.shift }) }
+        .Down { button, clicks } => if button is .Right && !a.desk.shown { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left { 0 } else { 1 }, shift: m.shift }) }
         .Leave => if a.hover > 0 { .Send(.Move { x: -1.0, y: -1.0 }) } else { .Pass }
-        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover { .Send(.Move { x: e.x, y: e.y }) } else { .Pass }
+        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover { .Send(.Move { x: e.x, y: e.y, free: m.cmd }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Lift)
         .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl: m.cmd, shift: m.shift })
+        // Ctrl pressed or let go while the hand is still.
+        .Mods => if a.desk.act is .Move { far: true, .. } | .Resize { .. } { .Send(.Move { x: a.desk.mouse_x, y: a.desk.mouse_y, free: m.cmd }) } else { .Pass }
         .Text { text } => .Send(.Typed(text))
         .KeyUp { .. } => .Send(.Released)
         .Key { key, .. } => {
@@ -94,9 +96,10 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
             let x = a.w - g.page_w * part
             at(mut v, "page", ui.Rect.new(x, 0.0, g.page_w, a.h), ui.Style { clip_children: true, bg: .Some(c.panel.with_alpha(1.0)), opacity: 1.0 }) { mut v => draw_page(mut v, a, g, c, page_scroll, part) }
         }
-        at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT, a.w, FOOT), ui.Style {}) { mut v => if !a.still { draw_foot(mut v, a, g, c, toast) } }
+        at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT - v.spring("foot-up", a.foot_up(), motion.REFLOW), a.w, FOOT), ui.Style {}) { mut v => if !a.still { draw_foot(mut v, a, g, c, toast) } }
         if away > 0.004 && !a.still { draw_bar(mut v, a, c, away) }
         draw_agent(mut v, a, c)
+        draw_nudge(mut v, a, c)
         draw_offer(mut v, a, c)
         if !a.still { draw_tip(mut v, a, c) }
         if open > 0.004 { draw_launch(mut v, a, c, open) }
@@ -337,7 +340,7 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
             let f = ui.Font.sized(14.5, ui.FACE_REGULAR)
             let hint_w = if e.hint.len() > 0 { if l.list is .Binds { caps(mut v, e.hint, 0.0, 0.0, c, 0.0, false) } else { v.measure_text(e.hint, ui.Font.sized(12.0, ui.FACE_REGULAR)) } } else { 0.0 }
             let left: f32 = if l.list is .Binds { if w < 460.0 { 22.0 } else { 150.0 } } else { 22.0 }
-            if left > 22.0 { ink(mut v, e.tag, 22.0, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, (if e.tag.ends_with("yours") { c.accent } else { c.faint }).with_alpha(al)) }
+            if left > 22.0 { ink(mut v, e.tag, 22.0, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, (if e.tag.ends_with("yours") { c.accent } else { c.muted }).with_alpha(al)) }
             let title = fitted(mut v, e.title, f, w - 38.0 - left - hint_w)
             ink(mut v, title, left, ey + 10.0 + dy, 14.5, ui.FACE_REGULAR, (if i == l.sel { c.text } else { ui.Color.mix_srgb(c.text, c.muted, 0.35) }).with_alpha(al))
             if a.is_on(e.cmd) { block(mut v, left + v.measure_text(title, f) + 10.0, ey + 18.0 + dy, 5.0, 5.0, c.accent.with_alpha(al), 2.5) }
@@ -397,8 +400,8 @@ priv fn draw_tip(mut v: ui.View<Msg>, a: App, c: Inks) {
         if !a.desk.shown { return }
         let (bx, by, cell) = a.bar_place()
         let i = a.tip - 2
-        let names = ["Pointer", "Writing", "Marker", "Highlighter", "Eraser", "Arrow"]
-        let (name, keys) = if i < 6 { (names[i].clone(), a.keys_of_tool(i)) } else if i == 6 { ("Add a picture", "") } else { ("Colour", "c") }
+        let names = ["Pointer", "Writing", "Marker", "Highlighter", "Eraser", "Arrow", "Hand"]
+        let (name, keys) = if i < TOOLS { (names[i].clone(), a.keys_of_tool(i)) } else if i == TOOLS { ("Add a picture", "") } else { ("Colour", "c") }
         let f = ui.Font.sized(13.0, ui.FACE_REGULAR)
         let nw = v.measure_text(name, f)
         let kw = if keys.len() > 0 { caps(mut v, keys, 0.0, 0.0, c, 0.0, false) + 12.0 } else { 0.0 }
@@ -412,10 +415,10 @@ priv fn draw_tip(mut v: ui.View<Msg>, a: App, c: Inks) {
     }
     let all = a.keys.binds(.Some(a.mode_now()))
     // The most useful ones, as many as there is room for.
-    let n = min(min(all.len(), 13), (hi(a.h - 150.0, 60.0) / 29.0).to_u64())
+    let n = min(min(all.len(), 14), (hi(a.h - 150.0 - a.foot_up(), 60.0) / 29.0).to_u64())
     let w = lo(390.0, a.w - 24.0)
     let h = 46.0 + n.to_f32() * 29.0 + 36.0
-    at(mut v, "tip", ui.Rect.new(12.0, a.h - FOOT - h - 2.0 + (1.0 - on) * 8.0, w, h), look) { mut v =>
+    at(mut v, "tip", ui.Rect.new(12.0, a.h - FOOT - a.foot_up() - h - 2.0 + (1.0 - on) * 8.0, w, h), look) { mut v =>
         ink(mut v, a.mode_label(), 18.0, 13.0, 13.0, MONO_BOLD, c.accent)
         for i in 0..n {
             let b = all[i]
@@ -460,5 +463,24 @@ priv fn draw_offer(mut v: ui.View<Msg>, a: App, c: Inks) {
         } else {
             ink(mut v, if a.renew.phase is .Starting { "Emaki closes and comes back by itself." } else { "Fetching it. You can go on writing." }, 20.0, 68.0, 13.0, ui.FACE_REGULAR, c.accent)
         }
+    }
+}
+
+/// Quietly, when a part of the board is out of sight: how to get there.
+priv fn draw_nudge(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let on = v.spring("nudge", if a.nudged() && a.desk.act is .None { 1.0 } else { 0.0 }, motion.SETTLE)
+    if on < 0.01 { return }
+    let (x, y, w) = a.nudge_place()
+    let light = c.bg.r > 0.5
+    let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.02 })
+    at(mut v, "nudge", ui.Rect.new(x, y, w, NUDGE_H), ui.Style { bg: .Some(face), radius: NUDGE_H / 2.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.07)), opacity: 0.92 * ui.clamp01(on), group_opacity: true }) { mut v =>
+        let at = 10.0f32
+        if !a.desk.knows {
+            at += caps(mut v, "Space", at, 4.0, c, 0.9, true) + 6.0
+            ink(mut v, "and drag to move", at, 6.0, 12.0, ui.FACE_REGULAR, c.muted)
+            at = w - 86.0
+        }
+        at += caps(mut v, "0", at, 4.0, c, 0.9, true) + 6.0
+        ink(mut v, "see all", at, 6.0, 12.0, ui.FACE_REGULAR, c.muted)
     }
 }

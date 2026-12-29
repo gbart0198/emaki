@@ -843,9 +843,9 @@ priv fn play(mut a: App, s: str, lift: bool) {
                     continue
                 }
                 let q = w.split(" ")
-                if q.len() >= 3 && (q[0] == "down" || q[0] == "double" || q[0] == "to") {
+                if q.len() >= 3 && (q[0] == "down" || q[0] == "double" || q[0] == "to" || q[0] == "free") {
                     let (x, y) = (number(q[1]), number(q[2]))
-                    a.update(if q[0] == "to" { .Move { x, y } } else { .Down { x, y, clicks: if q[0] == "double" { 2 } else { 1 } } })
+                    a.update(if q[0] == "to" || q[0] == "free" { .Move { x, y, free: q[0] == "free" } } else { .Down { x, y, clicks: if q[0] == "double" { 2 } else { 1 } } })
                     continue
                 }
                 if w == "up-button" { a.update(.Lift); continue }

@@ -10,7 +10,8 @@ pub enum Msg {
     Released
     /// Button 0 is the left one, 1 the middle one.
     Down { x: f32, y: f32, clicks: u32, button: u8 = 0, shift: bool = false }
-    Move { x: f32, y: f32 }
+    /// `free` while Ctrl is held: nothing snaps.
+    Move { x: f32, y: f32, free: bool = false }
     Lift
     Wheel { x: f32, dy: f32, y: f32 = 0.0, dx: f32 = 0.0, ctrl: bool = false, shift: bool = false }
     Size { w: f32, h: f32, focused: bool }
@@ -68,6 +69,8 @@ pub struct App {
     pub renew: Renewal = Renewal {}
     /// Whether it looks for new versions without being asked.
     pub updates: bool = true
+    /// Whether blocks fall in line with others when they are moved by hand.
+    pub snap: bool = true
     /// The person's own keys, and the file they are in.
     pub keys: Keys = Keys {}
     pub keys_path: str = ""
@@ -214,10 +217,10 @@ pub fn App.say(mut a: App, s: str) { a.toast = s.clone(); a.toast_on = true }
 pub fn App.mode_now(a: App) -> u8 { if a.desk.shown && !a.desk.writing { 'b' } else { match a.ed.mode { .Insert => 'i', .Normal => 'n', _ => 'v' } } }
 /// What it is called at the bottom.
 pub fn App.mode_label(a: App) -> str {
-    if a.desk.shown && !a.desk.writing { return "board · ${["pointer", "writing", "marker", "highlighter", "eraser", "arrow"][a.tool_at()]}" }
+    if a.desk.shown && !a.desk.writing { return "board · ${["pointer", "writing", "marker", "highlighter", "eraser", "arrow", "hand"][a.tool_at()]}" }
     match a.ed.mode { .Normal => "normal", .Insert => "insert", .Visual => "select", .VisualLine => "select lines" }
 }
-pub fn App.tool_at(a: App) -> u64 { match a.desk.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5 } }
+pub fn App.tool_at(a: App) -> u64 { match a.desk.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5, .Hand => 6 } }
 /// What a point of the window rests on, as `hover` counts.
 pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
     if a.desk.shown {
@@ -225,12 +228,12 @@ pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
         if y >= by && y <= by + BAR_H && x >= bx + 6.0 && x < bx + 6.0 + cell * BAR_CELLS.to_f32() { return 2 + min(((x - bx - 6.0) / cell).to_u64(), BAR_CELLS - 1) }
     }
     let there = a.search is .None && (a.desk.shown || !(a.split && a.w < 760.0))
-    if there && y > a.h - FOOT && y <= a.h && x >= 0.0 && x < 36.0 + width(a.mode_label()).to_f32() * 12.5 * a.advance { 1 } else { 0 }
+    if there && y > a.h - FOOT - a.foot_up() && y <= a.h - a.foot_up() && x >= 0.0 && x < 36.0 + width(a.mode_label()).to_f32() * 12.5 * a.advance { 1 } else { 0 }
 }
 
 /// Whether a command is what is on now.
 pub fn App.is_on(a: App, c: Cmd) -> bool {
-    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .Snap => a.snap, .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
 }
 
 /// Another note takes the place of this one.
@@ -328,10 +331,11 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Bigger => a.resize(lo(a.zoom + 0.1, 2.0))
         .Smaller => a.resize(hi(a.zoom - 0.1, 0.7))
         .Nothing => {}
+        .Snap => { a.snap = !a.snap; a.say(if a.snap { "Blocks snap to each other; hold Ctrl to move freely" } else { "Blocks move freely" }) }
         .Update => a.take_update()
         .Updates => { a.updates = !a.updates; a.say(if a.updates { "Emaki looks for updates once a day" } else { "Emaki looks for updates only when asked" }) }
         .Keybinds => { a.list(.Binds); return }
-        .UseTool(i) => { if !a.desk.shown { a.flip() }; a.take_tool(match i { 1 => .Write, 2 => .Marker, 3 => .Highlighter, 4 => .Eraser, 5 => .Connect, _ => .Pick }) }
+        .UseTool(i) => { if !a.desk.shown { a.flip() }; a.take_tool(match i { 1 => .Write, 2 => .Marker, 3 => .Highlighter, 4 => .Eraser, 5 => .Connect, 6 => .Hand, _ => .Pick }) }
         .Keys => { a.stop_writing(); if a.path != a.keys_path { a.busy = true; a.out.push(.Save); a.out.push(.Keys); let p = a.keys_path.clone(); a.out.push(.Load(p)) } }
         .Task => { a.ed.toggle_task(); a.follow(.None) }
         .Date => { let d = a.today.clone(); a.ed.type_text(d); a.follow(.None) }
@@ -344,7 +348,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Line(n) => { a.ed.cur = Pos { line: less(n, 1) }; a.ed.settle(); a.follow(.Some(0.4)) }
         .Note(i) => { if i < a.notes.len() { let p = a.notes[i].path.clone(); if p != a.path { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(p)) } } }
     }
-    match c { .Preview | .Updates | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
+    match c { .Preview | .Updates | .Snap | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
 }
 priv fn App.resize(mut a: App, z: f32) { a.zoom = std.f32.round(z * 10.0) / 10.0; a.refit(); a.follow(.Some(0.4)) }
 
@@ -652,6 +656,7 @@ pub fn App.update(mut a: App, move m: Msg) {
         .Released => { a.desk.space = false; if a.held != 0 { a.held = 0; a.out.push(.Tap(.Release)) } }
         .Down { x, y, clicks, button, shift } => {
             if a.open {
+                if button != 0 { return }
                 let (lx, ly, lw) = a.launch_place()
                 if a.entry_at(x, y) is .Some(i) { let c = a.launch.found[i].cmd; if !(c is .Nothing) { a.open = false; a.run(c) } }
                 else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() { a.open = false }
@@ -663,13 +668,14 @@ pub fn App.update(mut a: App, move m: Msg) {
                 return
             }
             if button == 0 && a.hovered(x, y) == 1 { a.hover = 0; a.list(.Binds); return }
+            if button == 0 && a.on_nudge(x, y) { a.see_everything(); return }
             if a.on_card(x, y) {
                 // The cross in its corner closes it.
                 if x > a.w - 64.0 && y < 60.0 { a.agent.said_on = false }
                 return
             }
             if a.desk.shown { a.desk_down(x, y, clicks, button, shift); return }
-            if button != 0 { return }
+            if button != 0 { a.desk_lift(); return }
             let g = a.place()
             if a.split && x >= g.page_x {
                 let (px, py) = (x - g.page_x - g.page_text_x, y - g.top + a.page_scroll)
@@ -678,11 +684,11 @@ pub fn App.update(mut a: App, move m: Msg) {
             }
             a.point_in_text(x, y, clicks)
         }
-        .Move { x, y } => {
+        .Move { x, y, free } => {
             a.hover = if a.open || a.is_dragging() { 0 } else { a.hovered(x, y) }
             if a.hover > 0 { a.tip = a.hover }
             if a.open { if a.entry_at(x, y) is .Some(i) { a.launch.sel = i } }
-            else if a.desk.shown && !a.dragging { a.desk_move(x, y) }
+            else if a.desk.shown && !a.dragging { a.desk_move(x, y, free) }
             else if a.dragging {
                 let p = a.pos_at(x, y)
                 if p != a.ed.anchor && !(a.ed.mode is .Visual) { a.ed.mode = .Visual }

@@ -1,7 +1,7 @@
 /// Working on the board: tools, selecting, moving, drawing, looking around. The board itself is in board.blood.
 namespace emaki
 
-@derive(Copy, Eq) pub enum Tool { Pick, Write, Marker, Highlighter, Eraser, Connect }
+@derive(Copy, Eq) pub enum Tool { Pick, Write, Marker, Highlighter, Eraser, Connect, Hand }
 
 /// What the pointer is doing while its button is down. Places are in the window unless they say board.
 @derive(Copy) pub enum Act {
@@ -44,6 +44,12 @@ pub struct Desk {
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0
     pub space: bool = false
+    /// Moved the board by hand since the start: the hint about it gets shorter.
+    pub knows: bool = false
+    /// How far snapping holds the moved blocks from where the hand is, and the lines that show it.
+    priv pull_x: f32 = 0.0
+    priv pull_y: f32 = 0.0
+    pub guides: Vec<Guide> = []
     pub rev: u64 = 0
     pub saved: u64 = 0
     priv past: Vec<Board> = []
@@ -63,8 +69,9 @@ pub fn Desk.of(board: Board) -> Desk { Desk { board: board.clone() } }
 
 pub const COLORS: u64 = 5
 pub const BAR_H: f32 = 48.0
-/// The bar's buttons: six tools, add a picture, five colours.
-pub const BAR_CELLS: u64 = 12
+/// The bar's buttons: the tools, add a picture, five colours.
+pub const TOOLS: u64 = 7
+pub const BAR_CELLS: u64 = 13
 pub fn App.bar_place(a: App) -> (f32, f32, f32) {
     let cell = lo(44.0, (a.w - 32.0) / BAR_CELLS.to_f32())
     let w = cell * BAR_CELLS.to_f32() + 12.0
@@ -176,6 +183,31 @@ pub fn App.see_all(mut a: App) {
     if x1 > x0 { a.look_at(x0, y0, x1, y1) } else { a.desk.x = 0.0; a.desk.y = 0.0; a.desk.zoom = 1.0; a.desk.glide = true }
 }
 
+/// Everything, also when something is chosen.
+pub fn App.see_everything(mut a: App) { let was = std.mem.replace(mut a.desk.picked, []); a.see_all(); a.desk.picked = was }
+
+/// Whether a part of the board is out of sight.
+pub fn App.cut_off(a: App) -> bool {
+    for b in a.desk.board.blocks {
+        if !a.there(b) { continue }
+        let (x, y) = ((b.x - a.desk.x) * a.desk.zoom + a.w / 2.0, (b.y - a.desk.y) * a.desk.zoom + a.h / 2.0)
+        if x < -6.0 || y < -6.0 || x + b.w * a.desk.zoom > a.w + 6.0 || y + a.high(b) * a.desk.zoom > a.h + 6.0 { return true }
+    }
+    false
+}
+/// In a narrow window the bar would lie on the name of the mode, so that line moves up over it.
+pub fn App.foot_up(a: App) -> f32 { if a.desk.shown && a.bar_place().0 < 190.0 { BAR_H + 8.0 } else { 0.0 } }
+/// The hint that helps then: beside the bar if there is room, or above it.
+pub const NUDGE_H: f32 = 30.0
+pub fn App.nudged(a: App) -> bool { a.desk.shown && !a.desk.writing && !a.open && !a.still && !a.toast_on && !a.offered() && a.hover < 2 && a.cut_off() }
+pub fn App.nudge_place(a: App) -> (f32, f32, f32) {
+    let w: f32 = if a.desk.knows { 96.0 } else { 252.0 }
+    let (bx, by, cell) = a.bar_place()
+    let right = bx + cell * BAR_CELLS.to_f32() + 12.0
+    if right + w + 90.0 < a.w { (right + 14.0, by + (BAR_H - NUDGE_H) / 2.0, w) } else { ((a.w - w) / 2.0, by - NUDGE_H - 10.0 - (if a.foot_up() > 0.0 { 22.0 } else { 0.0 }), w) }
+}
+pub fn App.on_nudge(a: App, x: f32, y: f32) -> bool { if !a.nudged() { return false }; let (nx, ny, w) = a.nudge_place(); x >= nx && x <= nx + w && y >= ny && y <= ny + NUDGE_H }
+
 /// Between the page and the board.
 pub fn App.flip(mut a: App) {
     a.search = .None
@@ -280,12 +312,12 @@ priv fn App.zoom_by(mut a: App, by: f32, x: f32, y: f32) {
 pub fn App.take_tool(mut a: App, t: Tool) { a.stop_writing(); a.desk.tool = t; a.desk.inked = 0; if !(t is .Pick) { a.desk.picked = [] } }
 priv fn App.take_color(mut a: App, c: u64) {
     if a.desk.tool is .Highlighter { a.desk.light = c } else { a.desk.color = c }
-    if a.desk.tool is .Pick | .Write | .Eraser | .Connect { a.take_tool(.Marker) }
+    if a.desk.tool is .Pick | .Write | .Eraser | .Connect | .Hand { a.take_tool(.Marker) }
 }
 
 priv fn App.bar_press(mut a: App, i: u64) {
     if i == 0 { a.take_tool(.Pick) } else if i == 1 { a.take_tool(.Write) } else if i == 2 { a.take_tool(.Marker) } else if i == 3 { a.take_tool(.Highlighter) }
-    else if i == 4 { a.take_tool(.Eraser) } else if i == 5 { a.take_tool(.Connect) } else if i == 6 { a.stop_writing(); a.out.push(.PickPicture) } else { a.take_color(i - 7) }
+    else if i == 4 { a.take_tool(.Eraser) } else if i == 5 { a.take_tool(.Connect) } else if i == 6 { a.take_tool(.Hand) } else if i == TOOLS { a.stop_writing(); a.out.push(.PickPicture) } else { a.take_color(i - TOOLS - 1) }
 }
 
 pub fn App.drop_picked(mut a: App) {
@@ -345,7 +377,8 @@ priv fn App.step_pick(mut a: App, dx: f32, dy: f32) {
     }
 }
 priv fn App.nudge(mut a: App, dx: f32, dy: f32) {
-    if a.desk.picked.len() == 0 { return }
+    // With nothing chosen the view moves instead, that way.
+    if a.desk.picked.len() == 0 { a.desk.x += dx * 7.5 / a.desk.zoom; a.desk.y += dy * 7.5 / a.desk.zoom; a.desk.glide = true; return }
     a.remember()
     let ids = a.desk.picked.clone()
     for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.x += dx; b.y += dy } }
@@ -354,6 +387,8 @@ priv fn App.nudge(mut a: App, dx: f32, dy: f32) {
 /// A key on the board, while no block is written in.
 pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
     let c = k.ch
+    // A key in the middle of a drag ends it first: what it changes is not to be dragged on.
+    if !(a.desk.act is .None) && c != ' ' { if a.desk.act is .Join { .. } { a.desk.act = .None } else { a.desk_lift() } }
     if k.ctrl {
         if c == 'z' { a.board_undo(!shift) } else if c == 'y' || c == 'r' { a.board_undo(false) } else if c == 'd' { a.twice() }
         else if c == 'a' { a.desk.tool = .Pick; a.desk.picked = [b.id for b in a.desk.board.blocks if a.there(b)] }
@@ -367,11 +402,12 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
     else if c == '4' || c == 'n' { a.take_tool(.Highlighter) }
     else if c == '5' || c == 'e' { a.take_tool(.Eraser) }
     else if c == '6' || c == 'a' { a.take_tool(.Connect) }
+    else if c == '7' || c == 'p' { a.take_tool(.Hand) }
     else if c == 'r' { a.start_naming() }
     else if c == 'c' { a.take_color(((if a.desk.tool is .Highlighter { a.desk.light } else { a.desk.color }) + 1) % COLORS) }
     else if c == 'x' || c == K_DEL || c == K_BS { a.drop_picked() }
     else if c == 'u' { a.board_undo(true) }
-    else if c == '0' || c == 'z' { a.see_all() }
+    else if c == '0' { a.see_everything() } else if c == 'z' { a.see_all() }
     else if c == '+' || c == '=' { a.zoom_by(1.25, a.w / 2.0, a.h / 2.0); a.desk.glide = true }
     else if c == '-' { a.zoom_by(0.8, a.w / 2.0, a.h / 2.0); a.desk.glide = true }
     else if c == ':' { a.start_launch(true) }
@@ -399,7 +435,7 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
 pub fn App.desk_down(mut a: App, x: f32, y: f32, clicks: u32, button: u8, shift: bool) {
     a.desk.mouse_x = x; a.desk.mouse_y = y
     a.desk.glide = false
-    if button == 1 || a.desk.space { a.desk.act = .Pan { x, y }; return }
+    if button > 0 || a.desk.space { a.desk.act = .Pan { x, y }; return }
     let (bx, by, cell) = a.bar_place()
     if y >= by && y <= by + BAR_H && x >= bx && x <= bx + cell * BAR_CELLS.to_f32() + 12.0 {
         a.bar_press(min((hi(x - bx - 6.0, 0.0) / cell).to_u64(), BAR_CELLS - 1))
@@ -413,6 +449,7 @@ pub fn App.desk_down(mut a: App, x: f32, y: f32, clicks: u32, button: u8, shift:
         a.stop_writing()
     }
     match a.desk.tool {
+        .Hand => a.desk.act = .Pan { x, y }
         .Marker | .Highlighter => {
             let wide = a.desk.tool is .Highlighter
             a.remember()
@@ -467,12 +504,14 @@ priv fn App.ink_for(mut a: App, p: (f32, f32)) -> u64 {
     a.desk.board.add(Block { id: 0, what: .Ink, x: p.0, y: p.1, w: 1.0, h: 1.0, base: 1.0 })
 }
 
-pub fn App.desk_move(mut a: App, x: f32, y: f32) {
+pub fn App.desk_move(mut a: App, x: f32, y: f32, free: bool) {
+    a.desk.guides = []
     let p = a.to_board(x, y)
     a.desk.mouse_x = x; a.desk.mouse_y = y
     match a.desk.act {
         .None => {}
         .Pan { x: fx, y: fy } => {
+            a.desk.knows = true
             a.desk.x -= (x - fx) / a.desk.zoom
             a.desk.y -= (y - fy) / a.desk.zoom
             a.desk.act = .Pan { x, y }
@@ -491,11 +530,27 @@ pub fn App.desk_move(mut a: App, x: f32, y: f32) {
                 a.desk.board.blocks = low
                 for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.by = "" } }
             }
-            for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.x += dx; b.y += dy } }
+            // First where the hand puts them, then what is near takes hold.
+            let (px, py) = (a.desk.pull_x, a.desk.pull_y)
+            for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.x += dx - px; b.y += dy - py } }
+            a.desk.pull_x = 0.0; a.desk.pull_y = 0.0
+            if a.snap && !free && a.moved_area() is .Some(me) {
+                let s = snap(me, [0.0, 0.5, 1.0], [0.0, 0.5, 1.0], a.neighbours(), a.desk.zoom)
+                for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.x += s.dx; b.y += s.dy } }
+                a.desk.pull_x = s.dx; a.desk.pull_y = s.dy
+                a.desk.guides = s.guides.clone()
+            }
             a.desk.act = .Move { x: p.0, y: p.1, far: true }
         }
         .Resize { id, w, x: fx } => {
-            if a.desk.board.at(id) is .Some(i) { let to = w + (x - fx) / a.desk.zoom; a.desk.board.blocks[i].resize(to) }
+            if a.desk.board.at(id) is .Some(i) { let to = w + (x - fx) / a.desk.zoom; a.desk.board.blocks[i].resize(to)
+                // The right edge is the one that moves.
+                if a.snap && !free && a.area(id) is .Some(me) {
+                    let s = snap(me, [1.0], [], a.neighbours(), a.desk.zoom)
+                    if s.dx != 0.0 { let now = a.desk.board.blocks[i].w; a.desk.board.blocks[i].resize(now + s.dx) }
+                    if s.guides.len() > 0 && a.area(id) is .Some(then) && (then.x1 - me.x1 - s.dx).abs() < 0.05 { a.desk.guides = s.guides.clone() }
+                }
+            }
         }
         .Join { .. } => {}
         .Draw { id } => { if a.desk.board.at(id) is .Some(i) { let z = a.desk.zoom; a.desk.board.blocks[i].stroke_to(p.0, p.1, 2.0 / z) } }
@@ -507,6 +562,8 @@ pub fn App.desk_move(mut a: App, x: f32, y: f32) {
     }
 }
 pub fn App.desk_lift(mut a: App) {
+    a.desk.pull_x = 0.0; a.desk.pull_y = 0.0
+    a.desk.guides = []
     if a.desk.act is .Draw { id } { if a.desk.board.at(id) is .Some(i) { a.desk.board.blocks[i].stroke_done() } }
     if a.desk.act is .Join { from } {
         let p = a.to_board(a.desk.mouse_x, a.desk.mouse_y)
@@ -527,6 +584,7 @@ pub fn App.desk_lift(mut a: App) {
 }
 pub fn App.desk_wheel(mut a: App, x: f32, y: f32, dx: f32, dy: f32, ctrl: bool, shift: bool) {
     a.desk.glide = false
+    if a.desk.act is .Resize { .. } { return }
     if ctrl { a.zoom_by(std.f32.exp(0.0 - dy * 0.0022), x, y); return }
     a.desk.x += (if shift { dy } else { dx }) / a.desk.zoom
     a.desk.y += (if shift { 0.0 } else { dy }) / a.desk.zoom
