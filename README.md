@@ -8,10 +8,10 @@ An *emaki* is a Japanese picture scroll that tells a story in pictures and words
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
 
-[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha (0.0.3): Windows only, and
-there is no download yet, so [build it](#working-on-it) first.
+[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha, for Windows only.
 
-Then start `dist/Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
+**[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it.
+Unpack the zip and start `Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
 
 | Keys | |
