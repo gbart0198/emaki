@@ -110,7 +110,7 @@ test "ink stays on its picture, and survives the disk" {
     assert a.desk.board.blocks.len() == 3
     assert a.desk.board.blocks[2].ink.len() == 2
     assert (a.desk.board.blocks[2].x - (0.0 - 301.8)).abs() < 0.2
-    let back = board_from(a.desk.board.saved(), "x")
+    let back = board_from(SavedBoard { shown: true, x: 0, y: 0, zoom: 1000, blocks: a.desk.board.saved(), arrows: a.desk.board.saved_arrows() }, "x")
     assert back.blocks.len() == 3
     assert back.blocks[1].ink[0].pts.len() == k.ink[0].pts.len()
     assert back.blocks[2].ink.len() == 2

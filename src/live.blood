@@ -1,0 +1,104 @@
+/// How the app and the command find each other: the app says which note it has open, and takes calls left for it.
+namespace emaki
+
+@derive(std.Json) pub struct Open { pub pid: u64, pub path: str, pub title: str, pub selected: Vec<u64>, pub at: i64 }
+
+/// Where Emaki keeps its own things. EMAKI_HOME moves it, for tests.
+pub fn home() -> str needs { Native, std.sys.Env } {
+    if std.sys.Env.var("EMAKI_HOME") is .Some(h) { if h.len() > 0 { return h.replace("\\", "/") } }
+    "${folder(2)}/emaki"
+}
+/// Where calls are left. It is a temporary folder because agents in a sandbox may write there.
+pub fn calls_dir() -> str needs { Native, std.sys.Env } {
+    if std.sys.Env.var("EMAKI_CALLS") is .Some(h) { if h.len() > 0 { return h.replace("\\", "/") } }
+    "${folder(4)}/emaki-calls"
+}
+pub fn notes_dir() -> str needs { Native, std.sys.Env } {
+    if std.sys.Env.var("EMAKI_NOTES") is .Some(h) { if h.len() > 0 { return h.replace("\\", "/") } }
+    "${folder(1)}/Emaki"
+}
+
+/// Whether two paths are the same file, however they are written.
+pub fn same_file(a: str, b: str) -> bool {
+    plain_path(a) == plain_path(b)
+}
+priv fn plain_path(p: str) -> str { let out = ""; for c in std.path.normalize(p.replace("\\", "/")).chars() { std.text.push_char(mut out, std.text.lower_char(c)) }; out }
+
+/// The boards that are open now, the one used last first.
+pub fn open_boards(calls: str) -> Vec<Open> needs { Native, std.sys.Fs } {
+    let out: Vec<Open> = []
+    for f in std.sys.Fs.list("$calls/open") ?? [] {
+        if !f.name.ends_with(".json") { continue }
+        let .Some(o) = (try { std.json.decode<Open>(std.sys.Fs.read_text("$calls/open/${f.name}")?)? }).ok() else { continue }
+        if Native.alive(o.pid.to_u32()) == 0 { let _ = (try std.sys.Fs.remove("$calls/open/${f.name}")).ok(); continue }
+        out.push(o)
+    }
+    out.sort_by { p, q => q.at.cmp(p.at) }
+    out
+}
+
+/// Leaves a call for a running app and waits for its answer.
+pub fn call_app(calls: str, o: Open, call: Call) -> Result<Answer, str> needs { Native, std.sys.Fs, std.sys.Clock } {
+    let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
+    let name = "${o.pid}-${std.sys.Clock.wall().ns}-${Native.pid()}"
+    if (try std.sys.Fs.write_atomic("$calls/$name.json", std.json.encode(call))).ok() is .None { return .Err("could not leave a message in $calls") }
+    Native.ring(o.pid.to_u32())
+    for i in 0..1500u64 {
+        if (try std.sys.Fs.read_text("$calls/$name.answer")).ok() is .Some(s) {
+            let _ = (try std.sys.Fs.remove("$calls/$name.answer")).ok()
+            return if (try std.json.decode<Answer>(s)).ok() is .Some(a) { .Ok(a) } else { .Err("Emaki answered something unreadable") }
+        }
+        // Not taken after five seconds, it is taken back. Once the app has it, its answer is waited for.
+        if i == 500 && (try std.sys.Fs.remove("$calls/$name.json")).ok() is .Some(_) { return .Err("Emaki is open but did not answer; a dialog may be waiting in it") }
+        std.time.sleep(std.time.millis(10))
+    }
+    .Err("Emaki took the message but did not answer")
+}
+
+/// The calls waiting for this app, taken so that nobody else has them: a name to answer to, and the call.
+pub fn take_calls(calls: str, pid: u32) -> Vec<(str, Option<Call>)> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for f in std.sys.Fs.list("$calls") ?? [] { if f.name.starts_with("$pid-") && f.name.ends_with(".json") { names.push(f.name[0..f.name.len() - 5].clone()) } }
+    names.sort()
+    let out: Vec<(str, Option<Call>)> = []
+    for n in names {
+        if (try std.sys.Fs.rename("$calls/$n.json", "$calls/$n.taken")).ok() is .None { continue }
+        let call = (try { std.json.decode<Call>(std.sys.Fs.read_text("$calls/$n.taken")?)? }).ok()
+        let _ = (try std.sys.Fs.remove("$calls/$n.taken")).ok()
+        out.push((n.clone(), call))
+    }
+    out
+}
+
+/// Pictures named in a call are copied beside the note. Says what went wrong, or nothing.
+pub fn bring_pictures(mut call: Call, to: str) -> str needs { Native, std.sys.Fs } {
+    for o in mut call.ops {
+        if o.act != "picture" && o.act != "draw" { continue }
+        let path = o.file.replace("\\", "/")
+        if o.act == "draw" || path.ends_with(".svg") {
+            // A drawing keeps its source beside it, to be changed and drawn again.
+            let source = if o.text.len() > 0 { o.text.clone() } else { std.sys.Fs.read_text(path) ?? "" }
+            if source.len() == 0 { return "there is no drawing in ${if o.file.len() > 0 { o.file.clone() } else { "that" }}" }
+            let _ = (try std.sys.Fs.make_dir_all(to)).ok()
+            let n: u64 = 1
+            while std.sys.Fs.exists("$to/drawing-$n.png") ?? false { n += 1 }
+            match paint(source, "$to/drawing-$n.png") {
+                .Err(e) => return e
+                .Ok(size) => { let _ = (try std.sys.write_text("$to/drawing-$n.svg", source)).ok(); o.file = "drawing-$n.png"; o.high = (size.1 * 1000 / size.0).to_i64(); o.text = ""; o.act = "draw" }
+            }
+            continue
+        }
+        let (w, h) = (0u32, 0u32)
+        if Native.image_open(path, 64, mut w, mut h) == 0 { return "${o.file} is not a picture Emaki can open" }
+        let _ = (try std.sys.Fs.make_dir_all(to)).ok()
+        let dot: u64 = 0
+        for i in 0..path.len() { if path.byte(i) == '.' { dot = i } }
+        let n: u64 = 1
+        while std.sys.Fs.exists("$to/picture-$n${path[dot..path.len()]}") ?? false { n += 1 }
+        let name = "picture-$n${path[dot..path.len()]}"
+        if (try std.sys.Fs.copy_file(path, "$to/$name")).ok() is .None { return "could not copy ${o.file}" }
+        o.file = name
+        o.high = h.to_i64() * 1000 / hi(w.to_f32(), 1.0).to_i64()
+    }
+    ""
+}

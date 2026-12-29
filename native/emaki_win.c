@@ -10,6 +10,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -148,7 +149,7 @@ static size_t utf8(const wchar_t *w, uint8_t *out, size_t cap) {
     for (int i = 0; i < n; i++) if (out[i] == '\\') out[i] = '/';
     return (size_t)n - 1;
 }
-// 0: the folder of this program, 1: Documents, 2: settings.
+// 0: the folder of this program, 1: Documents, 2: settings, 3: where it was started, 4: for passing things.
 uint64_t emaki_folder(uint32_t which, uint8_t *out, size_t cap) {
     if (which == 0) {
         wchar_t p[1024];
@@ -157,6 +158,17 @@ uint64_t emaki_folder(uint32_t which, uint8_t *out, size_t cap) {
         wchar_t *cut = wcsrchr(p, L'\\');
         if (cut) *cut = 0;
         return utf8(p, out, cap);
+    }
+    if (which == 3) {
+        wchar_t p[1024];
+        DWORD n = GetCurrentDirectoryW(1024, p);
+        return n && n < 1024 ? utf8(p, out, cap) : 0;
+    }
+    if (which == 4) {
+        wchar_t p[1024];
+        DWORD n = GetTempPathW(1024, p);
+        if (n > 1 && n < 1024) { p[n - 1] = 0; return utf8(p, out, cap); }
+        return 0;
     }
     PWSTR p = NULL; uint64_t got = 0;
     if (SUCCEEDED(SHGetKnownFolderPath(which == 1 ? &FOLDERID_Documents : &FOLDERID_RoamingAppData, 0, NULL, &p))) got = utf8(p, out, cap);
@@ -292,6 +304,7 @@ uint64_t emaki_pick_picture(uint8_t *out, size_t cap) {
 }
 
 // Files dropped on the window wait here until the app takes them. All of this is on the window's own thread.
+static UINT call_message; static volatile LONG called;
 static uint8_t dropped[65536]; static uint64_t dropped_n; static POINT dropped_at;
 static LRESULT CALLBACK on_window(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
     (void)id; (void)ref;
@@ -303,12 +316,14 @@ static LRESULT CALLBACK on_window(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR i
         SetForegroundWindow(h);
         return 0;
     }
+    if (call_message && m == call_message) { called = 1; return 0; }
     if (m == WM_NCDESTROY) RemoveWindowSubclass(h, on_window, 1);
     return DefSubclassProc(h, m, w, l);
 }
 int32_t emaki_drops_begin(void) {
     EnumThreadWindows(GetCurrentThreadId(), find_window, 0);
     if (!window) return 0;
+    call_message = RegisterWindowMessageW(L"EmakiCall");
     DragAcceptFiles(window, TRUE);
     return SetWindowSubclass(window, on_window, 1, 0);
 }
@@ -342,3 +357,137 @@ void emaki_film_frame(const uint8_t *px, size_t n, uint32_t times) {
     while (times--) for (size_t at = 0; at < n;) { DWORD wrote = 0; if (!WriteFile(film_in, px + at, (DWORD)(n - at), &wrote, NULL) || !wrote) return; at += wrote; }
 }
 void emaki_film_close(void) { CloseHandle(film_in); WaitForSingleObject(film_run, 60000); CloseHandle(film_run); }
+
+// Agents. The command line finds a running Emaki by its process, leaves a file for it and rings here.
+uint32_t emaki_pid(void) { return GetCurrentProcessId(); }
+int32_t emaki_called(void) { return InterlockedExchange(&called, 0); }
+int32_t emaki_alive(uint32_t pid) {
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); wchar_t name[1024]; DWORD n = 1024, code = 0;
+    // From inside a sandbox it may not be looked at, but it is there.
+    if (!p) return GetLastError() == ERROR_ACCESS_DENIED;
+    int32_t ok = GetExitCodeProcess(p, &code) && code == STILL_ACTIVE && QueryFullProcessImageNameW(p, 0, name, &n) && n > 9 && !_wcsicmp(name + n - 9, L"emaki.exe");
+    CloseHandle(p);
+    return ok;
+}
+static BOOL CALLBACK ring(HWND h, LPARAM pid) { DWORD own = 0; GetWindowThreadProcessId(h, &own); if (own == (DWORD)pid) PostMessageW(h, RegisterWindowMessageW(L"EmakiCall"), 0, 0); return TRUE; }
+void emaki_ring(uint32_t pid) { EnumWindows(ring, (LPARAM)pid); }
+
+// The full name of a program on the path. The folder one happens to be in does not count.
+uint64_t emaki_which(const uint8_t *name, size_t n, uint8_t *out, size_t cap) {
+    static wchar_t path[32767]; wchar_t w[256], p[1024];
+    DWORD k = GetEnvironmentVariableW(L"PATH", path, 32767);
+    if (!k || k >= 32767 || !wide(name, n, w, 256)) return 0;
+    if (!SearchPathW(path, w, L".exe", 1024, p, NULL) && !SearchPathW(path, w, L".cmd", 1024, p, NULL)) return 0;
+    return p[1] == L':' ? utf8(p, out, cap) : 0;
+}
+uint64_t emaki_pick_folder(uint8_t *out, size_t cap) {
+    IFileOpenDialog *d = NULL; IShellItem *it = NULL; PWSTR p = NULL; uint64_t got = 0;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) return 0;
+    IFileOpenDialog_SetOptions(d, FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    if (SUCCEEDED(IFileOpenDialog_Show(d, window)) && SUCCEEDED(IFileOpenDialog_GetResult(d, &it)) && SUCCEEDED(IShellItem_GetDisplayName(it, SIGDN_FILESYSPATH, &p))) got = utf8(p, out, cap);
+    CoTaskMemFree(p);
+    if (it) IShellItem_Release(it);
+    IFileOpenDialog_Release(d);
+    return got;
+}
+void emaki_env(const uint8_t *name, size_t n, const uint8_t *value, size_t m) { wchar_t a[128], b[8192]; if (wide(name, n, a, 128)) { int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)value, (int)m, b, 8191); b[k > 0 ? k : 0] = 0; SetEnvironmentVariableW(a, b); } }
+// The folder with the emaki command comes first on the path of everything started from here.
+void emaki_path_first(const uint8_t *dir, size_t n) {
+    static wchar_t old[32767], all[32767]; wchar_t d[1024];
+    if (!wide(dir, n, d, 1024)) return;
+    DWORD k = GetEnvironmentVariableW(L"PATH", old, 32767);
+    if (k >= 32767 - 1100) return;
+    wcscpy(all, d); wcscat(all, L";"); if (k) wcscat(all, old);
+    SetEnvironmentVariableW(L"PATH", all);
+}
+
+// One agent at a time: its words go in by standard input, never on the command line, and it ends with this program.
+static HANDLE agent_run, agent_job, agent_out, agent_err;
+struct words { HANDLE to; size_t n; uint8_t text[]; };
+static DWORD WINAPI feed(LPVOID p) { struct words *w = p; for (size_t at = 0; at < w->n;) { DWORD k = 0; if (!WriteFile(w->to, w->text + at, (DWORD)(w->n - at), &k, NULL) || !k) break; at += k; } CloseHandle(w->to); free(w); return 0; }
+int32_t emaki_agent_start(const uint8_t *cmd, size_t cn, const uint8_t *dir, size_t dn, const uint8_t *say, size_t sn) {
+    wchar_t c[8192], d[2048]; HANDLE in_r, in_w, out_w, err_w;
+    if (agent_run) return 0;
+    int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)cmd, (int)cn, c, 8191);
+    if (k <= 0 || !wide(dir, dn, d, 2048)) return 0;
+    c[k] = 0;
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    if (!CreatePipe(&in_r, &in_w, &sa, 1 << 16)) return 0;
+    if (!CreatePipe(&agent_out, &out_w, &sa, 1 << 20)) { CloseHandle(in_r); CloseHandle(in_w); return 0; }
+    if (!CreatePipe(&agent_err, &err_w, &sa, 1 << 20)) { CloseHandle(in_r); CloseHandle(in_w); CloseHandle(agent_out); CloseHandle(out_w); return 0; }
+    SetHandleInformation(agent_err, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(agent_out, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = in_r, .hStdOutput = out_w, .hStdError = err_w };
+    PROCESS_INFORMATION pi = { 0 };
+    BOOL ok = CreateProcessW(NULL, c, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, d, &si, &pi);
+    CloseHandle(in_r); CloseHandle(out_w); CloseHandle(err_w);
+    if (!ok) { CloseHandle(in_w); CloseHandle(agent_out); CloseHandle(agent_err); agent_out = agent_err = NULL; return 0; }
+    // In a job it can be stopped with everything it started, and ends when this program does. Without that it does not run.
+    agent_job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { .BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
+    struct words *w = malloc(sizeof *w + sn);
+    HANDLE t = NULL;
+    if (w) { w->to = in_w; w->n = sn; memcpy(w->text, say, sn); }
+    if (!w || !agent_job || !SetInformationJobObject(agent_job, JobObjectExtendedLimitInformation, &lim, sizeof lim) || !AssignProcessToJobObject(agent_job, pi.hProcess)
+        || !(t = CreateThread(NULL, 0, feed, w, CREATE_SUSPENDED, NULL)) || ResumeThread(pi.hThread) == (DWORD)-1) {
+        TerminateProcess(pi.hProcess, 1);
+        if (t) { TerminateThread(t, 0); CloseHandle(t); }
+        free(w); CloseHandle(in_w); CloseHandle(agent_out); CloseHandle(agent_err); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        if (agent_job) CloseHandle(agent_job);
+        agent_out = agent_err = agent_job = NULL;
+        return 0;
+    }
+    ResumeThread(t); CloseHandle(t); CloseHandle(pi.hThread);
+    agent_run = pi.hProcess;
+    return 1;
+}
+// How many bytes of its answer were read; the state is 0 while it works, 1 when it ended well, 2 when it did not, and 4 is
+// added when the bytes are what it said on the side: its steps, or what went wrong.
+uint64_t emaki_agent_read(uint8_t *out, size_t cap, uint32_t *state) {
+    DWORD there = 0, got = 0, code = 0;
+    *state = 2;
+    if (!agent_run) return 0;
+    BOOL ended = WaitForSingleObject(agent_run, 0) == WAIT_OBJECT_0;
+    if (PeekNamedPipe(agent_out, NULL, 0, NULL, &there, NULL) && there) ReadFile(agent_out, out, there < cap ? there : (DWORD)cap, &got, NULL);
+    if (!got && PeekNamedPipe(agent_err, NULL, 0, NULL, &there, NULL) && there) { ReadFile(agent_err, out, there < cap ? there : (DWORD)cap, &got, NULL); *state = 4; return got; }
+    if (!ended || got) { *state = 0; return got; }
+    GetExitCodeProcess(agent_run, &code);
+    *state = code == 0 ? 1 : 2;
+    CloseHandle(agent_run); CloseHandle(agent_out); CloseHandle(agent_err); CloseHandle(agent_job);
+    agent_run = agent_out = agent_err = agent_job = NULL;
+    return 0;
+}
+void emaki_agent_stop(void) { if (agent_job) TerminateJobObject(agent_job, 1); }
+
+// The outlines of a line of text as an SVG path, its beginning on the baseline at 0,0. `face` 0 is plain, 1 serif, 2 mono.
+uint64_t emaki_text_path(const uint8_t *s, size_t n, uint32_t face, uint32_t bold, uint32_t italic, float size, uint8_t *out, size_t cap, float *width) {
+    static const wchar_t *names[] = { L"Segoe UI", L"IBM Plex Serif", L"IBM Plex Mono" };
+    wchar_t w[1024]; size_t at = 0;
+    int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, w, 1023);
+    *width = 0;
+    if (k <= 0) return 0;
+    // Drawn large and scaled down, so that whole units are fine enough.
+    const float em = 2048.0f, z = size / em;
+    HDC d = CreateCompatibleDC(NULL);
+    HFONT f = CreateFontW(-2048, 0, 0, 0, bold ? 600 : 400, italic != 0, 0, 0, DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, 0, ANTIALIASED_QUALITY, 0, names[face > 2 ? 0 : face]);
+    HGDIOBJ old = SelectObject(d, f); SIZE box = { 0 };
+    SetBkMode(d, TRANSPARENT); SetTextAlign(d, TA_BASELINE | TA_LEFT);
+    GetTextExtentPoint32W(d, w, k, &box);
+    *width = (float)box.cx * z;
+    BeginPath(d); TextOutW(d, 0, 0, w, k); EndPath(d);
+    int count = GetPath(d, NULL, NULL, 0);
+    POINT *p = count > 0 ? malloc((size_t)count * sizeof *p) : NULL; BYTE *t = count > 0 ? malloc((size_t)count) : NULL;
+    if (p && t && GetPath(d, p, t, count) == count) {
+        for (int i = 0; i < count && at + 160 < cap;) {
+            BYTE kind = t[i] & ~PT_CLOSEFIGURE; int many = kind == PT_BEZIERTO ? 3 : 1;
+            at += (size_t)snprintf((char *)out + at, cap - at, "%c", kind == PT_MOVETO ? 'M' : kind == PT_LINETO ? 'L' : 'C');
+            for (int j = 0; j < many && i + j < count; j++) at += (size_t)snprintf((char *)out + at, cap - at, "%.2f %.2f ", (double)((float)p[i + j].x * z), (double)((float)p[i + j].y * z));
+            if (t[i + many - 1] & PT_CLOSEFIGURE) out[at++] = 'Z';
+            i += many;
+        }
+    }
+    free(p); free(t);
+    SelectObject(d, old); DeleteObject(f); DeleteDC(d);
+    return at;
+}
+void emaki_font_file(const uint8_t *path, size_t n) { wchar_t p[2048]; if (wide(path, n, p, 2048)) AddFontResourceExW(p, FR_PRIVATE, NULL); }

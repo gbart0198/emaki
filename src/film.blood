@@ -1,18 +1,20 @@
 /// The teaser: a script of typing and pointing, played in real time without a window, with every frame handed to an encoder.
 namespace emaki
 
-pub enum Beat { Key(str), Release, Point { x: f32, y: f32 }, Down(u32), Up, Say(str), Hold(str), Title(str) }
+pub enum Beat { Key(str), Release, Point { x: f32, y: f32 }, Down(u32), Up, Say(str), Hold(str), Title(str), Await, Show(str) }
 /// What only the film shows: a pointer, a picture held by it, and a line of words.
 pub struct Film { pub on: bool = false, pub x: f32 = -50.0, pub y: f32 = -50.0, pub pressed: bool = false, pub held: str = "", pub say: str = "", pub say_on: bool = false, pub title: str = "", pub title_on: bool = false }
 
 priv fn pair(s: str) -> (f32, f32) { let p = s.split(","); if p.len() < 2 { (0.0, 0.0) } else { ((std.num.parse_i64(p[0]) ?? 0).to_f32(), (std.num.parse_i64(p[1]) ?? 0).to_f32()) } }
 
-/// One line each: wait MS, type TEXT, keys KEYS, move MS X,Y, path MS X,Y X,Y…, down, double, up, say TEXT, hold NAME, title TEXT.
+/// One line each: wait MS, type TEXT, keys KEYS, move MS X,Y, path MS X,Y X,Y…, down, double, up, say TEXT, hold NAME, title TEXT, await (until the agent has answered), pace MS (between letters),
+/// show NAME (choose the last picture whose file is called so, and look at it closely).
 pub fn read_film(script: str) -> Vec<(u64, Beat)> {
     let out: Vec<(u64, Beat)> = []
     let t: u64 = 0
     let (x, y) = (640.0f32, 400.0f32)
     let seed: u64 = 5
+    let pace: f32 = 66.0
     for l in split_lines(script) {
         let n = l.find(" ") ?? l.len()
         let word = l[0..n].clone()
@@ -23,7 +25,7 @@ pub fn read_film(script: str) -> Vec<(u64, Beat)> {
                 out.push((t, .Key(if c == '¶' { "<cr>" } else { char_str(c) })))
                 out.push((t + 48, .Release))
                 let slow: f32 = if c == '.' || c == ',' || c == '¶' { 130.0 } else if c == ' ' { 24.0 } else { 0.0 }
-                t += (66.0 + slow + 26.0 * chance(mut seed)).to_u64()
+                t += (pace + slow * pace / 66.0 + pace * 0.4 * chance(mut seed)).to_u64()
             }
         }
         else if word == "keys" { out.push((t, .Key(rest))); out.push((t + 60, .Release)); t += 110 }
@@ -32,6 +34,9 @@ pub fn read_film(script: str) -> Vec<(u64, Beat)> {
         else if word == "up" { t += 30; out.push((t, .Up)); t += 60 }
         else if word == "say" { out.push((t, .Say(rest))) }
         else if word == "title" { out.push((t, .Title(rest))) }
+        else if word == "pace" { pace = (std.num.parse_u64(rest) ?? 66).to_f32() }
+        else if word == "show" { out.push((t, .Show(rest))) }
+        else if word == "await" { out.push((t, .Await)) }
         else if word == "hold" { out.push((t, .Hold(rest))) }
         else if word == "move" || word == "path" {
             let parts = rest.split(" ")
@@ -74,6 +79,18 @@ pub fn App.play(mut a: App, b: Beat) {
         .Say(s) => { if s.len() > 0 { a.film.say = s.clone(); a.film.say_on = true } else { a.film.say_on = false } }
         .Title(s) => { if s.len() > 0 { a.film.title = s.clone(); a.film.title_on = true } else { a.film.title_on = false } }
         .Hold(s) => a.film.held = s.clone()
+        .Await => {}
+        .Show(s) => {
+            // As a click on it and z would.
+            for k in a.desk.board.blocks { if s != "agent" && k.file.starts_with(s) { a.desk.picked = [k.id] } }
+            // The first block an agent wrote, with the first picture.
+            if s == "agent" {
+                a.desk.picked = []
+                for k in a.desk.board.blocks { if k.by.len() > 0 && k.what is .Text && a.desk.picked.len() == 0 { a.desk.picked = [k.id] } }
+                for k in a.desk.board.blocks { if k.file.starts_with("picture-1") { a.desk.picked.push(k.id) } }
+            }
+            a.see_all()
+        }
     }
 }
 
@@ -85,9 +102,12 @@ pub fn draw_film(mut v: ui.View<Msg>, a: App, c: Inks) {
     let press = v.spring("film-press", if f.pressed { 1.0 } else { 0.0 }, motion.SNAP)
     v.stack("film", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if say > 0.01 {
-            let font = ui.Font.sized(19.0, SERIF_ITALIC)
+            // Large enough for a telephone, and on its own ground, whatever is behind it.
+            let font = ui.Font.sized(26.0, SERIF)
             let w = v.measure_text(f.say, font)
-            ink(mut v, f.say, (a.w - w) / 2.0, 20.0 + (1.0 - say) * 6.0, 19.0, SERIF_ITALIC, c.accent.with_alpha(ui.clamp01(say)))
+            let y = 12.0 - (1.0 - say) * 10.0
+            block(mut v, (a.w - w) / 2.0 - 20.0, y, w + 40.0, 44.0, c.accent.with_alpha(ui.clamp01(say) * 0.96), 22.0)
+            ink(mut v, f.say, (a.w - w) / 2.0, y + 4.5, 26.0, SERIF, c.bg.with_alpha(ui.clamp01(say)))
         }
         if f.held.len() > 0 {
             if a.tex.get_view(f.held) is .None {

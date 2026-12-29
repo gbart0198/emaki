@@ -4,15 +4,25 @@ namespace emaki
 @derive(Copy, Eq) pub enum What { Text, Picture, Ink }
 
 /// A line of the marker or the highlighter: points from the block's corner, at the width the block had at first.
-pub struct Stroke { pub pts: Vec<(f32, f32)>, pub color: u64, pub wide: bool }
+pub struct Stroke { pub pts: Vec<(f32, f32)>, pub color: u64, pub wide: bool
+    /// The words it was drawn over, for those who read the board without seeing it.
+    pub over: str = ""
+}
+
+/// A connection between two blocks. It holds on to both when they move.
+pub struct Arrow { pub id: u64, pub from: u64, pub to: u64, pub label: str = "", pub by: str = "" }
 
 pub struct Block {
     pub id: u64, pub what: What, pub x: f32, pub y: f32, pub w: f32
-    /// The height of pictures and drawings. Writing is as high as it is long.
+    /// The height of pictures and drawings. Writing is as high as it is long; for it this is how high it last was.
     pub h: f32 = 0.0
     /// The width the ink was drawn at. A picture made larger takes its ink along.
     pub base: f32
     pub text: str = "", pub file: str = "", pub ink: Vec<Stroke> = []
+    /// What it is called, when that is not its first line.
+    pub name: str = ""
+    /// The agent whose work this is, until the person takes it up.
+    pub by: str = ""
 }
 pub fn Block.unit(b: Block) -> f32 { if b.what is .Text || b.base < 1.0 { 1.0 } else { b.w / b.base } }
 
@@ -23,12 +33,21 @@ pub const CARD_W: f32 = 380.0
 pub const PAD_X: f32 = 36.0
 pub const PAD_Y: f32 = 24.0
 
-pub struct Board { pub blocks: Vec<Block>, pub next: u64 = 2 }
+pub struct Board {
+    pub blocks: Vec<Block>
+    /// Blocks and arrows count together, so a number is never used twice.
+    pub next: u64 = 2
+    pub arrows: Vec<Arrow> = []
+    /// What one step of the dots stands for, such as "1 m". Empty when it does not matter.
+    pub scale: str = ""
+}
+/// One step of the dots, in points of the board.
+pub const STEP: f32 = 48.0
 pub fn Board.of(text: str) -> Board { Board { blocks: [Block { id: MAIN, what: .Text, x: 0.0, y: 0.0, w: MAIN_W, base: MAIN_W, text: text.clone() }] } }
 
 pub fn Board.at(b: Board, id: u64) -> Option<u64> { b.blocks.find_index { q => q.id == id } }
 /// Whether there is more than the note.
-pub fn Board.used(b: Board) -> bool { b.blocks.len() > 1 || (b.blocks.len() == 1 && b.blocks[0].ink.len() > 0) }
+pub fn Board.used(b: Board) -> bool { b.blocks.len() > 1 || b.scale.len() > 0 || (b.blocks.len() == 1 && b.blocks[0].name.len() > 0) || (b.blocks.len() == 1 && b.blocks[0].ink.len() > 0) }
 
 pub fn Board.add(mut b: Board, move n: Block) -> u64 {
     let id = b.next
@@ -38,8 +57,52 @@ pub fn Board.add(mut b: Board, move n: Block) -> u64 {
     id
 }
 
+/// Connects two blocks. Where there is an arrow already, it takes the new label.
+pub fn Board.connect(mut b: Board, from: u64, to: u64, label: str, by: str) -> u64 {
+    for r in mut b.arrows { if r.from == from && r.to == to { r.label = label.clone(); return r.id } }
+    let id = b.next
+    b.next += 1
+    b.arrows.push(Arrow { id, from, to, label: label.clone(), by: by.clone() })
+    id
+}
+/// Arrows whose block is gone go too.
+pub fn Board.prune(mut b: Board) {
+    let ids: Vec<u64> = [k.id for k in b.blocks]
+    b.arrows.retain { r => ids.contains(r.from) && ids.contains(r.to) }
+}
+
+/// The way of an arrow between two blocks: out of the side that faces the other, and into the side that faces back.
+/// `first` keeps two arrows between the same blocks apart.
+pub fn arrow_path(a: Area, b: Area, first: bool) -> Vec<(f32, f32)> {
+    let (ax, ay, bx, by) = ((a.x0 + a.x1) / 2.0, (a.y0 + a.y1) / 2.0, (b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0)
+    let (gx, gy) = (hi(b.x0 - a.x1, a.x0 - b.x1), hi(b.y0 - a.y1, a.y0 - b.y1))
+    let off: f32 = if first { -9.0 } else { 9.0 }
+    let side = gx >= gy
+    // Blocks beside each other that share some height get a level arrow, and the same for blocks above each other.
+    let (p, q): ((f32, f32), (f32, f32)) = if side {
+        let shared = (hi(a.y0, b.y0), lo(a.y1, b.y1))
+        let (py, qy) = if shared.1 - shared.0 > 30.0 { ((shared.0 + shared.1) / 2.0, (shared.0 + shared.1) / 2.0) } else { (ay, by) }
+        if bx > ax { ((a.x1 + 5.0, py + off), (b.x0 - 9.0, qy + off)) } else { ((a.x0 - 5.0, py + off), (b.x1 + 9.0, qy + off)) }
+    } else {
+        let shared = (hi(a.x0, b.x0), lo(a.x1, b.x1))
+        let (px, qx) = if shared.1 - shared.0 > 30.0 { ((shared.0 + shared.1) / 2.0, (shared.0 + shared.1) / 2.0) } else { (ax, bx) }
+        if by > ay { ((px + off, a.y1 + 5.0), (qx + off, b.y0 - 9.0)) } else { ((px + off, a.y0 - 5.0), (qx + off, b.y1 + 9.0)) }
+    }
+    let bend = lo((if side { q.0 - p.0 } else { q.1 - p.1 }).abs() * 0.5, 160.0)
+    let sign: f32 = if (if side { bx > ax } else { by > ay }) { 1.0 } else { -1.0 }
+    let (c, d) = if side { ((p.0 + bend * sign, p.1), (q.0 - bend * sign, q.1)) } else { ((p.0, p.1 + bend * sign), (q.0, q.1 - bend * sign)) }
+    let out: Vec<(f32, f32)> = []
+    for i in 0..25u64 {
+        let t = i.to_f32() / 24.0
+        let u = 1.0 - t
+        let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+        out.push((w0 * p.0 + w1 * c.0 + w2 * d.0 + w3 * q.0, w0 * p.1 + w1 * c.1 + w2 * d.1 + w3 * q.1))
+    }
+    out
+}
+
 /// How far a point is from a line of points.
-priv fn distance(pts: Vec<(f32, f32)>, x: f32, y: f32) -> f32 {
+pub fn distance(pts: Vec<(f32, f32)>, x: f32, y: f32) -> f32 {
     let best: f32 = 1000000.0
     for i in 0..pts.len() {
         let a = pts[i]
@@ -66,6 +129,7 @@ pub fn Board.erase(mut b: Board, x: f32, y: f32, reach: f32) -> bool {
         if k.ink.len() != before { gone = true }
     }
     b.blocks.retain { k => !(k.what is .Ink) || k.ink.len() > 0 }
+    if gone { b.prune() }
     gone
 }
 
@@ -150,12 +214,14 @@ pub fn Board.tidy(mut b: Board, hs: Vec<f32>) {
     for o in order { sum += b.blocks[o.2].w; most = hi(most, b.blocks[o.2].w) }
     let room = hi(most, sum / n.to_f32() * 3.4 + 72.0)
     let (x, y, row) = (left, top, 0.0f32)
+    // Arrows need room to be seen.
+    let (across, down): (f32, f32) = if b.arrows.len() > 0 { (110.0, 76.0) } else { (36.0, 36.0) }
     let moved: Vec<(u64, f32, f32)> = []
     for o in order {
         let w = b.blocks[o.2].w
-        if x > left && x + w > left + room { x = left; y += row + 36.0; row = 0.0 }
+        if x > left && x + w > left + room { x = left; y += row + down; row = 0.0 }
         moved.push((o.2, x - b.blocks[o.2].x, y - b.blocks[o.2].y))
-        x += w + 36.0
+        x += w + across
         row = hi(row, hs[o.2])
     }
     for i in 0..b.blocks.len() {
@@ -176,9 +242,10 @@ pub fn Board.tidy(mut b: Board, hs: Vec<f32>) {
 
 // On disk
 
-@derive(std.Json) pub struct SavedInk { pub color: u64, pub wide: bool, pub points: Vec<i64> }
-@derive(std.Json) pub struct SavedBlock { pub kind: str, pub x: i64, pub y: i64, pub w: i64, pub h: i64, pub base: i64, pub text: str = "", pub file: str = "", pub ink: Vec<SavedInk> = [] }
-@derive(std.Json) pub struct SavedBoard { pub shown: bool, pub x: i64, pub y: i64, pub zoom: i64, pub blocks: Vec<SavedBlock> }
+@derive(std.Json) pub struct SavedInk { pub color: u64, pub wide: bool, pub points: Vec<i64>, pub over: str = "" }
+@derive(std.Json) pub struct SavedArrow { pub id: u64, pub from: u64, pub to: u64, pub label: str = "", pub by: str = "" }
+@derive(std.Json) pub struct SavedBlock { pub kind: str, pub x: i64, pub y: i64, pub w: i64, pub h: i64, pub base: i64, pub text: str = "", pub file: str = "", pub ink: Vec<SavedInk> = [], pub id: u64 = 0, pub name: str = "", pub by: str = "" }
+@derive(std.Json) pub struct SavedBoard { pub shown: bool, pub x: i64, pub y: i64, pub zoom: i64, pub blocks: Vec<SavedBlock>, pub arrows: Vec<SavedArrow> = [], pub next: u64 = 0, pub scale: str = "" }
 
 pub fn tenths(v: f32) -> i64 { std.f32.round(v * 10.0).to_i64() }
 
@@ -189,34 +256,44 @@ pub fn Board.saved(b: Board) -> Vec<SavedBlock> {
         for s in k.ink {
             let points: Vec<i64> = []
             for p in s.pts { points.push(tenths(p.0)); points.push(tenths(p.1)) }
-            ink.push(SavedInk { color: s.color, wide: s.wide, points })
+            ink.push(SavedInk { color: s.color, wide: s.wide, points, over: s.over.clone() })
         }
         // The note's own words are in the note.
         let kind: str = if k.id == MAIN { "note" } else { match k.what { .Text => "text", .Picture => "picture", .Ink => "ink" } }
-        out.push(SavedBlock { kind, x: tenths(k.x), y: tenths(k.y), w: tenths(k.w), h: tenths(k.h), base: tenths(k.base), text: if k.id == MAIN { "" } else { k.text.clone() }, file: k.file.clone(), ink })
+        out.push(SavedBlock { kind, x: tenths(k.x), y: tenths(k.y), w: tenths(k.w), h: tenths(k.h), base: tenths(k.base), text: if k.id == MAIN { "" } else { k.text.clone() }, file: k.file.clone(), ink, id: k.id, name: k.name.clone(), by: k.by.clone() })
     }
     out
 }
+pub fn Board.saved_arrows(b: Board) -> Vec<SavedArrow> { [SavedArrow { id: r.id, from: r.from, to: r.to, label: r.label.clone(), by: r.by.clone() } for r in b.arrows] }
 
 priv fn points(v: i64) -> f32 { v.to_f32() / 10.0 }
 
-pub fn board_from(saved: Vec<SavedBlock>, note: str) -> Board {
-    let b = Board { blocks: [] }
+pub fn board_from(all: SavedBoard, note: str) -> Board {
+    let saved = all.blocks.clone()
+    let b = Board { blocks: [], scale: all.scale.clone(), next: max(2, all.next) }
+    // Boards from before blocks had numbers get them now, in order.
+    for s in saved { b.next = max(b.next, s.id + 1) }
+    for r in all.arrows { b.next = max(b.next, r.id + 1) }
+    let used: Vec<u64> = [MAIN]
     let seen = false
     for s in saved {
         let ink: Vec<Stroke> = []
         for i in s.ink {
             let pts: Vec<(f32, f32)> = []
             for j in 0..i.points.len() / 2 { pts.push((points(i.points[j * 2]), points(i.points[j * 2 + 1]))) }
-            if pts.len() > 0 { ink.push(Stroke { pts, color: i.color, wide: i.wide }) }
+            if pts.len() > 0 { ink.push(Stroke { pts, color: i.color, wide: i.wide, over: i.over.clone() }) }
         }
         let main = s.kind == "note" && !seen
         let what: What = if s.kind == "picture" { .Picture } else if s.kind == "ink" { .Ink } else { .Text }
         // A file name only, never a way out of the folder.
         if s.file.contains("/") || s.file.contains("\\") || s.file.contains("..") { continue }
-        let k = Block { id: MAIN, what, x: points(s.x), y: points(s.y), w: hi(points(s.w), 4.0), h: hi(points(s.h), 0.0), base: hi(points(s.base), 1.0), text: if main { note.clone() } else { s.text.clone() }, file: s.file.clone(), ink }
-        if main { seen = true; b.blocks.push(k) } else { let _ = b.add(k) }
+        let k = Block { id: MAIN, what, x: points(s.x), y: points(s.y), w: hi(points(s.w), 4.0), h: hi(points(s.h), 0.0), base: hi(points(s.base), 1.0), text: if main { note.clone() } else { s.text.clone() }, file: s.file.clone(), ink, name: s.name.clone(), by: s.by.clone() }
+        if main { seen = true; b.blocks.push(k) }
+        else if s.id > 1 && !used.contains(s.id) { used.push(s.id); k.id = s.id; b.blocks.push(k) }
+        else { let _ = b.add(k) }
     }
     if !seen { b.blocks.push(Block { id: MAIN, what: .Text, x: 0.0, y: 0.0, w: MAIN_W, base: MAIN_W, text: note.clone() }) }
+    for r in all.arrows { if r.from != r.to { b.arrows.push(Arrow { id: r.id, from: r.from, to: r.to, label: r.label.clone(), by: r.by.clone() }) } }
+    b.prune()
     b
 }

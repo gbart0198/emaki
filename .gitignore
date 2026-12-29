@@ -6,3 +6,5 @@
 *.obj
 /film/out/
 /film/sheet.png
+/film/take*/
+/film/joins.jpg

@@ -85,7 +85,14 @@ priv fn Builder.pieces(mut b: Builder, mut inl: md.Inlines, text: [u8], size: f3
             .Soft => space = true
             .Hard => { if out.len() > 0 { out[out.len() - 1].last = true }; space = false }
             .Code => {
-                out.push(Piece { text: ev.text.clone(), face: MONO, tone, size: size * 0.88, space, code: true, strike: strike > 0, link })
+                // Code longer than a line breaks at its spaces.
+                let long = b.meter.width(ev.text, size * 0.88, MONO) > b.right - b.x - 12.0
+                let parts: Vec<str> = if long { ev.text.split(" ") } else { [ev.text.clone()] }
+                for part in parts {
+                    if part.len() == 0 { continue }
+                    out.push(Piece { text: part.clone(), face: MONO, tone, size: size * 0.88, space, code: true, strike: strike > 0, link })
+                    space = true
+                }
                 space = false
             }
             .Text => {

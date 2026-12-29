@@ -1,0 +1,102 @@
+title Emaki/from a line of dialogue to a game level
+wait 1500
+title
+wait 450
+pace 40
+say Write story and dialogue in Markdown
+type # The last letter¶¶Carry it over the pass before dawn.¶¶**Innkeeper:** The bridge is watched.¶¶**Courier:** Then I go by the hill.
+wait 200
+keys <esc>
+keys <c-e>
+wait 1900
+keys <c-e>
+wait 350
+say Step back: the page is a block on a board
+keys <c- >
+wait 800
+keys -
+keys -
+move 10 -40,300
+hold bridge.jpg
+say Drop in reference images
+move 480 215,170
+hold
+keys <drop film/pictures/bridge-0.jpg 215 170>
+move 260 1320,260
+hold rain.jpg
+move 420 1050,205
+hold
+keys <drop film/pictures/rain-0.jpg 1050 205>
+move 260 1320,560
+hold snow.jpg
+move 420 1010,530
+hold
+keys <drop film/pictures/snow-0.jpg 1010 530>
+move 320 -30,560
+hold wave.jpg
+move 420 245,530
+hold
+keys <drop film/pictures/wave-0.jpg 245 530>
+wait 350
+say Trace the route, circle the guarded bridge
+keys 6
+move 260 300,200
+down
+move 480 960,200
+up
+keys 6
+move 260 1050,270
+down
+move 320 1040,480
+up
+keys 6
+move 220 920,560
+down
+move 480 340,560
+up
+keys 3
+move 300 180,150
+down
+path 950 176,156 206,126 258,132 280,170 250,206 198,208 168,178 184,140 226,122 270,146 276,186 234,212 186,200 166,166 182,148
+up
+keys v
+move 300 640,520
+wait 700
+say Ask AI to connect the ideas
+pace 34
+keys <c-j>
+wait 250
+type How do these places become one level? Add a short note to each.
+wait 1100
+keys <cr>
+wait 600
+say Your agent reads the whole board (waits shortened)
+await
+wait 60
+keys <esc>
+say It writes the scenes between your pictures
+show agent
+wait 4200
+keys <esc>
+keys 0
+wait 700
+say Then ask for the layout
+keys <c-j>
+wait 250
+type Draw a 2D top-down level map and add it to this board.
+wait 1100
+keys <cr>
+wait 600
+await
+wait 60
+keys <esc>
+move 200 1240,700
+say From first line to level map
+show drawing
+wait 3800
+keys <esc>
+keys 0
+wait 1900
+say
+title Emaki/notes, boards and AI in one place
+wait 2900

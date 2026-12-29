@@ -10,7 +10,7 @@ An *emaki* is a Japanese picture scroll that tells a story in pictures and words
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
 
-[Watch the teaser](film/teaser.mp4) (51 seconds, with sound). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
+[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
 
 Then start `dist/Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
@@ -31,15 +31,48 @@ Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment a
 
 | Keys on the board | |
 |---|---|
-| `1`–`5` | pointer, writing, marker, highlighter, eraser (also `v t m n e`); `c` next colour |
+| `1`–`6` | pointer, writing, marker, highlighter, eraser, arrow (also `v t m n e a`); `c` next colour |
 | `h j k l`, arrows or `H J K L` | choose the next block, move the chosen ones |
 | Enter or double-click, Esc Esc | write in a block, leave it |
+| `r`, or Enter on an arrow | name a block, label an arrow |
 | `o` | write right under the chosen block, for a caption |
 | `x`, `u`, Ctrl R, Ctrl D, Ctrl A | delete, undo, redo, duplicate, choose all |
 | wheel, Ctrl wheel, Space or middle button and drag, `0` | move, zoom, move, see everything |
 | Ctrl G | tidy the blocks into rows |
 
+Drag with the arrow tool from one block to another; the arrow holds on to both when they move. Let go on the bare board and
+it leads to a new block. `:scale` says what a step of the dots stands for, such as `1 m`, for boards that are plans.
+
 Marker and highlighter stick to the picture or text they are drawn on. Blocks and pictures are kept in `Name.files` beside `Name.md`.
+
+## Agents
+
+An agent can read a board and work on it beside you, from OpenCode, Antigravity, Pi, Claude Code or anything else that can run a
+command.
+
+**From the board:** choose some blocks, press Ctrl J and say what you want, or type a sentence after `:`. The agent gets the
+board and what you chose. Its blocks come in while you watch, marked with its name until you take them up, and one `u` takes all
+of it back. Its answer appears in the corner. `:harness` and `:model` choose who answers, `:stop` stops it.
+
+**From your harness:** put `dist/bin` on your PATH and give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
+`emaki guide`). Then "look at my board" means the one you have open.
+
+```sh
+emaki show                                   # the board in words: blocks, places, arrows, and what your ink means
+emaki look                                   # a picture of it, with a number on every block
+emaki add "# Cellar" --below "Boss room"     # appears on the open board
+emaki connect "Boss room" Cellar trapdoor
+emaki draw map.svg --right "Boss room"       # a drawing of its own, such as a map
+emaki batch < steps.json                     # several steps, all or none
+```
+
+A note that is not open is changed on disk by the same steps (`--note "its title"`). After every save `board.md` in the note's
+folder has the board in words too, for those without the command.
+
+**What an agent asked from the board may do:** read, and change that board. Only with a project folder (`:project`, per note) may it
+also change files, there. It gets no free use of a shell. How that is held differs: OpenCode and Claude Code by permission rules,
+Pi by having no shell at all, only an `emaki` tool, and Antigravity by its own sandbox, in which commands reach only the note's
+folder, the project and temporary files. Agents you run yourself have whatever rights you gave them.
 
 **Vim:** counts, `h j k l w b e W B E 0 ^ $ gg G { } f F t T ; , % * # n N`, `d c y > < gu gU g~` with motions and
 text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl R .`, `v V`, `/ ?`, `zz zt zb ZZ`.
@@ -50,7 +83,7 @@ text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl
 ```sh
 . ./env.sh                      # Blood and Clang on the path
 blood test src/
-blood build -o "dist/Emaki.exe" && cp -r fonts sounds dist/
+sh build.sh                     # the app and the emaki command, into dist/
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
@@ -61,6 +94,8 @@ blood build -o "dist/Emaki.exe" && cp -r fonts sounds dist/
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
+| `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
+| `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |
 | `src/sound.blood`, `native/emaki_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |
 | `src/film.blood`, `film/` | the teaser, played from `film/teaser.txt` |
 | `src/main.blood`, `src/files.blood` | window, files, clipboard |

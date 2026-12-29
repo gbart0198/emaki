@@ -1,0 +1,316 @@
+/// What an agent can do to a board. The same steps work on the open board and on one that is only on disk.
+namespace emaki
+
+/// One step. `act` says which; the others are what it needs.
+@derive(std.Json) pub struct Op {
+    pub act: str
+    /// The block or arrow it is about: "b4", a name, or the `called` of an earlier step.
+    pub id: str = ""
+    pub to: str = ""
+    pub text: str = ""
+    pub old: str = ""
+    pub file: str = ""
+    /// Where: "x,y", or "right", "left", "below", "above" of `near`.
+    pub place: str = ""
+    pub near: str = ""
+    pub width: i64 = 0
+    /// What later steps of the same batch call the new block.
+    pub called: str = ""
+    /// Of a picture, filled in when it is copied.
+    pub high: i64 = 0
+}
+@derive(std.Json) pub struct Call {
+    pub who: str
+    pub ops: Vec<Op>
+    /// The note it is meant for, so that it never lands on another that was opened meanwhile.
+    pub note: str = ""
+    /// The question it belongs to. Everything done for one question is one step to undo.
+    pub turn: str = ""
+}
+@derive(std.Json) pub struct Answer { pub ok: bool, pub said: Vec<str>, pub path: str = "" }
+
+/// The height writing will have, near enough until the window has measured it.
+pub fn guess_high(text: str, w: f32) -> f32 { let (page, _) = build_page(text, w - PAD_X * 2.0, 17.0, Meter {}); hi(page.h, 24.0) + PAD_Y * 2.0 }
+
+priv fn small(s: str) -> str { let out = ""; for c in s.trim().chars() { std.text.push_char(mut out, std.text.lower_char(c)) }; out }
+
+/// Which block somebody means.
+pub fn Board.find(b: Board, what: str, known: Map<str, u64>) -> u64 fails { std.Malformed } {
+    if known.get_view(what) is .Some(id) { return id }
+    let q = small(what)
+    let digits = if q.starts_with("b") { q[1..q.len()].clone() } else { q.clone() }
+    if (try std.num.parse_u64(digits)).ok() is .Some(id) { if b.at(id) is .Some(_) { return id } }
+    let same: Vec<u64> = [k.id for k in b.blocks if q.len() > 0 && small(k.title()) == q]
+    if same.len() == 1 { return same[0] }
+    let like: Vec<u64> = [k.id for k in b.blocks if q.len() > 1 && small(k.title()).contains(q)]
+    if like.len() == 1 && same.len() == 0 { return like[0] }
+    fail std.Malformed { at: 0 }
+}
+priv fn Board.find_arrow(b: Board, what: str) -> Option<u64> {
+    let q = small(what)
+    if !q.starts_with("a") { return .None }
+    let n = std.num.parse_u64(q[1..q.len()].clone()) ?? 0
+    for r in b.arrows { if r.id == n { return .Some(n) } }
+    .None
+}
+
+/// Points of the board from what is written, which may be in the board's own scale.
+priv fn to_points(s: str, scale: str) -> Option<f32> {
+    let .Some(v) = (try std.num.parse_f64(s.trim())).ok() else { return .None }
+    let n = scale.find(" ") ?? scale.len()
+    let each = std.num.parse_f64(scale[0..n]) ?? 0.0
+    .Some((if each > 0.0 { v / each * STEP.to_f64() } else { v }).to_f32())
+}
+
+/// A free place for something `w` by `h`: where it was asked for, or as near to it as nothing is in the way.
+priv fn Board.place(b: Board, op: Op, w: f32, h: f32, known: Map<str, u64>, own: u64) -> Option<(f32, f32)> {
+    if op.place.contains(",") {
+        let p = op.place.split(",")
+        let (Some(x), Some(y)) = (to_points(p[0], b.scale), to_points(p[1], b.scale)) else { return .None }
+        return .Some((x, y))
+    }
+    // Beside another there is room for an arrow and its label.
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    let down = op.place != "below" && op.place != "above"
+    if op.near.len() > 0 || op.place.len() > 0 {
+        let .Some(id) = (try b.find(op.near, known)).ok() else { return .None }
+        let k = b.blocks[b.at(id) ?? 0]
+        if op.place == "left" { x = k.x - w - 110.0; y = k.y }
+        else if op.place == "below" { x = k.x; y = k.y + k.h + 76.0 }
+        else if op.place == "above" { x = k.x; y = k.y - h - 76.0 }
+        else if op.place == "right" || op.place.len() == 0 { x = k.x + k.w + 110.0; y = k.y }
+        else { return .None }
+    } else {
+        let any = false
+        for k in b.blocks { if k.id != own && !(k.id == MAIN && k.text.len() == 0) { if !any || k.x + k.w + 36.0 > x { x = k.x + k.w + 36.0; y = k.y }; any = true } }
+    }
+    for _ in 0..200 {
+        let me = Area { x0: x, y0: y, x1: x + w, y1: y + h }
+        let hit: Option<Area> = .None
+        for k in b.blocks { if k.id != own && !(k.what is .Ink) && !(k.id == MAIN && k.text.len() == 0) && me.wider(8.0).meets(k.area()) { hit = .Some(k.area()) } }
+        let .Some(o) = hit else { break }
+        if down { y = o.y1 + 24.0 } else { x = o.x1 + 36.0 }
+    }
+    .Some((x, y))
+}
+
+/// Does the steps, all or none. Answers a line for each, or says what stood in the way.
+pub fn Board.act(mut b: Board, call: Call, held: u64) -> Result<Vec<str>, str> {
+    let old = b.clone()
+    let said: Vec<str> = []
+    let known: Map<str, u64> = Map.new()
+    for i in 0..call.ops.len() {
+        match b.one(call.ops[i], call.who, held, mut known) {
+            .Ok(s) => said.push(s)
+            .Err(e) => { b = old; return .Err(if call.ops.len() > 1 { "step ${i + 1} (${call.ops[i].act}): $e. Nothing was changed." } else { e }) }
+        }
+    }
+    .Ok(said)
+}
+
+priv fn Board.no_such(b: Board, what: str) -> str {
+    let names: Vec<str> = []
+    for k in b.blocks { if !(k.what is .Ink) { let t = k.title(); names.push(if t.len() > 0 { "b${k.id} \"$t\"" } else { "b${k.id}" }) } }
+    "no single block is \"$what\". There are: ${std.text.join(names, ", ")}"
+}
+
+priv fn Board.one(mut b: Board, op: Op, who: str, held: u64, mut known: Map<str, u64>) -> Result<str, str> {
+    let act = op.act
+    if act == "add" || act == "picture" || act == "draw" {
+        let text = act == "add"
+        if text && op.text.trim().len() == 0 { return .Err("a block needs text") }
+        let w = if op.width > 0 { to_points("${op.width}", b.scale) ?? CARD_W } else if text { CARD_W } else if act == "draw" { 760.0 } else { 440.0 }
+        w = hi(w, 80.0)
+        let h = if text { guess_high(op.text, w) } else { w * op.high.to_f32() / 1000.0 }
+        let .Some(p) = b.place(op, w, h, known, 0) else { return .Err(if op.near.len() > 0 { b.no_such(op.near) } else { "a place is \"x,y\", or right, left, below or above with near" }) }
+        let id = b.add(Block { id: 0, what: if text { .Text } else { .Picture }, x: p.0, y: p.1, w, h, base: w, text: if text { op.text.clone() } else { "" }, file: op.file.clone(), name: op.id.clone(), by: who.clone() })
+        if op.called.len() > 0 { known.insert(op.called.clone(), id) }
+        return .Ok("added b$id")
+    }
+    if act == "scale" { b.scale = op.text.trim().clone(); return .Ok(if b.scale.len() > 0 { "one step is now ${b.scale}" } else { "no scale now" }) }
+    if act == "tidy" { let hs: Vec<f32> = [if k.id == MAIN && k.text.len() == 0 { 0.0 } else { k.h } for k in b.blocks]; b.tidy(hs); return .Ok("tidied") }
+    if act == "connect" || act == "disconnect" {
+        if act == "disconnect" {
+            if b.find_arrow(op.id) is .Some(n) { b.arrows.retain { r => r.id != n }; return .Ok("removed a$n") }
+        }
+        let .Some(f) = (try b.find(op.id, known)).ok() else { return .Err(b.no_such(op.id)) }
+        let .Some(t) = (try b.find(op.to, known)).ok() else { return .Err(b.no_such(op.to)) }
+        if f == t { return .Err("an arrow needs two blocks") }
+        if act == "connect" { let id = b.connect(f, t, op.text, who); return .Ok("a$id: b$f -> b$t") }
+        let n = b.arrows.len()
+        b.arrows.retain { r => !(r.from == f && r.to == t) }
+        return if b.arrows.len() < n { .Ok("disconnected b$f and b$t") } else { .Err("there is no arrow from b$f to b$t") }
+    }
+    if act == "remove" { if b.find_arrow(op.id) is .Some(n) { b.arrows.retain { r => r.id != n }; return .Ok("removed a$n") } }
+    let .Some(id) = (try b.find(op.id, known)).ok() else { return .Err(b.no_such(op.id)) }
+    let i = b.at(id) ?? 0
+    if act == "remove" {
+        if id == MAIN { return .Err("b1 is the note itself and stays; edit it instead") }
+        if id == held { return .Err("the person is writing in b$id right now") }
+        b.blocks.retain { k => k.id != id }
+        b.prune()
+        return .Ok("removed b$id")
+    }
+    if act == "write" || act == "edit" {
+        if !(b.blocks[i].what is .Text) { return .Err("b$id has no text") }
+        if id == held { return .Err("the person is writing in b$id right now. Add a block beside it, or try again later") }
+        let now = b.blocks[i].text.clone()
+        let next = op.text.clone()
+        if act == "edit" {
+            if op.old.len() == 0 { return .Err("edit needs the old text") }
+            let .Some(at) = (try now.find(op.old)).ok() else { return .Err("b$id does not contain that text") }
+            if (try now.find_from(op.old, at + 1)).ok() is .Some(_) { return .Err("b$id contains that text more than once; give more of it") }
+            next = "${now[0..at]}${op.text}${now[at + op.old.len()..now.len()]}"
+        }
+        b.blocks[i].text = std.text.join(split_lines(next), "\n")
+        b.blocks[i].h = guess_high(next, b.blocks[i].w)
+        b.blocks[i].by = who.clone()
+        return .Ok("wrote b$id")
+    }
+    if act == "move" {
+        let (w, h) = (b.blocks[i].w, b.blocks[i].h)
+        let .Some(p) = b.place(op, w, h, known, id) else { return .Err(if op.near.len() > 0 { b.no_such(op.near) } else { "a place is \"x,y\", or right, left, below or above with near" }) }
+        b.blocks[i].x = p.0
+        b.blocks[i].y = p.1
+        return .Ok("moved b$id")
+    }
+    if act == "resize" {
+        let .Some(w) = to_points("${op.width}", b.scale) else { return .Err("resize needs a width") }
+        if op.width <= 0 { return .Err("resize needs a width") }
+        b.blocks[i].resize(w)
+        if b.blocks[i].what is .Text { b.blocks[i].h = guess_high(b.blocks[i].text, b.blocks[i].w) }
+        return .Ok("resized b$id")
+    }
+    if act == "name" { b.blocks[i].name = op.text.trim().clone(); return .Ok("b$id is now called \"${b.blocks[i].name}\"") }
+    if act == "point" { return .Ok("pointed at b$id") }
+    .Err("there is no \"$act\"")
+}
+
+/// The words a line of ink lies on, from the page as it is set.
+priv fn words_under(p: Page, s: Stroke) -> str {
+    let out: Vec<str> = []
+    let ring = s.pts.len() > 6 && !s.wide
+    let a = Area { x0: 1000000.0, y0: 1000000.0, x1: -1000000.0, y1: -1000000.0 }
+    for q in s.pts { a = Area { x0: lo(a.x0, q.0), y0: lo(a.y0, q.1), x1: hi(a.x1, q.0), y1: hi(a.y1, q.1) } }
+    for w in p.words {
+        let (x, y) = (w.x + PAD_X, w.y + PAD_Y)
+        let box = Area { x0: x, y0: y, x1: x + w.w, y1: y + w.size * 1.3 }
+        let (mx, my) = ((box.x0 + box.x1) / 2.0, (box.y0 + box.y1) / 2.0)
+        // Highlighter runs through its words; a ring has them inside; a line under them is just below.
+        let hit = if s.wide { distance(s.pts, mx, my) < 15.0 } else if ring && a.y1 - a.y0 > 14.0 { a.has(mx, my) } else { distance(s.pts, mx, box.y1) < 9.0 }
+        if hit { out.push(w.text.clone()) }
+    }
+    std.text.join(out, " ")
+}
+
+/// Heights and the words under the ink, as the window knows them, for everybody who reads the board from outside.
+pub fn App.note_down(mut a: App) {
+    for i in 0..a.desk.board.blocks.len() {
+        if !(a.desk.board.blocks[i].what is .Text) { continue }
+        let id = a.desk.board.blocks[i].id
+        if a.desk.pages.get_view(id) is .Some(d) {
+            if d.text != a.desk.board.blocks[i].text || d.w != a.desk.board.blocks[i].w { continue }
+            a.desk.board.blocks[i].h = hi(d.page.h, 24.0) + PAD_Y * 2.0
+            for s in mut a.desk.board.blocks[i].ink { s.over = words_under(d.page, s) }
+        }
+    }
+}
+
+priv fn App.out_of_sight(a: App) -> bool {
+    for id in a.desk.fresh {
+        let .Some(k) = a.area(id) else { continue }
+        let (x0, y0) = ((k.x0 - a.desk.x) * a.desk.zoom + a.w / 2.0, (k.y0 - a.desk.y) * a.desk.zoom + a.h / 2.0)
+        let (x1, y1) = ((k.x1 - a.desk.x) * a.desk.zoom + a.w / 2.0, (k.y1 - a.desk.y) * a.desk.zoom + a.h / 2.0)
+        if x0 < 10.0 || y0 < 10.0 || x1 > a.w - 10.0 || y1 > a.h - BAR_H - 30.0 { return true }
+    }
+    false
+}
+priv fn count(n: u64, one: str) -> str { "$n $one${if n == 1 { "" } else { "s" }}" }
+
+/// Lets an agent work on the open board: one step back for all of it, and everything new comes in one after the other.
+pub fn App.agent(mut a: App, call: Call, now_ms: u64) -> Result<Vec<str>, str> {
+    a.settle_open()
+    a.note_down()
+    let held: u64 = if a.ed.mode is .Insert && (a.desk.writing || !a.desk.shown) && !a.ed.is_empty() { a.desk.open } else { 0 }
+    let before = a.desk.board.clone()
+    let said = match a.desk.board.act(call, held) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    let looks = true
+    for o in call.ops { if o.act != "point" { looks = false } }
+    if looks {
+        for o in call.ops {
+            let .Some(id) = (try a.desk.board.find(o.id, Map.new())).ok() else { continue }
+            if !a.desk.shown { a.flip() }
+            a.stop_writing()
+            a.desk.picked = [id]
+            a.see_all()
+        }
+        return .Ok(said)
+    }
+    // Everything done for one question is one thing to undo; without a question, what follows closely.
+    let same = if call.turn.len() > 0 { a.desk.agent_turn == call.turn } else { a.desk.agent_turn.len() == 0 && a.desk.agent_who == call.who && now_ms < a.desk.agent_at + 120000 }
+    let again = same && a.desk.agent_rev == a.desk.rev
+    if again { a.desk.rev += 1 } else {
+        let after = std.mem.replace(mut a.desk.board, before.clone())
+        a.remember()
+        a.desk.board = after
+    }
+    a.desk.agent_rev = a.desk.rev
+    a.desk.agent_who = call.who.clone()
+    a.desk.agent_at = now_ms
+    a.desk.agent_turn = call.turn.clone()
+    let (blocks, arrows, changed): (u64, u64, u64) = (0, 0, 0)
+    for k in a.desk.board.blocks {
+        if before.at(k.id) is .Some(i) { if before.blocks[i].text != k.text || before.blocks[i].x != k.x || before.blocks[i].y != k.y || before.blocks[i].name != k.name { changed += 1 } }
+        else { blocks += 1; if a.desk.shown { a.desk.fresh.push(k.id) } }
+    }
+    for r in a.desk.board.arrows { let was = false; for q in before.arrows { if q.id == r.id { was = true } }; if !was { arrows += 1; if a.desk.shown { a.desk.fresh.push(r.id) } } }
+    let gone: u64 = 0
+    for k in before.blocks { if a.desk.board.at(k.id) is .None { gone += 1 } }
+    a.desk.picked.retain { id => before.at(id) is .None || a.desk.board.at(id) is .Some(_) }
+    // The text in the editor may be what was changed.
+    let i = a.desk.board.at(a.desk.open) ?? 0
+    if a.desk.board.blocks[i].id != a.desk.open { a.desk.open = MAIN; a.desk.writing = false; a.load_open(true) }
+    else if a.desk.board.blocks[i].text != a.ed.text() { let t = a.desk.board.blocks[i].text.clone(); a.ed.replace_text(t) }
+    a.refit()
+    a.tally()
+    // Asked from here, what it makes should be seen; otherwise the person keeps the view they have.
+    if a.agent.on && a.desk.shown && !a.desk.writing && a.desk.act is .None && a.out_of_sight() {
+        let was = std.mem.replace(mut a.desk.picked, [])
+        a.see_all()
+        a.desk.picked = was
+    }
+    let parts: Vec<str> = []
+    if blocks > 0 { parts.push("added ${count(blocks, "block")}") }
+    if arrows > 0 { parts.push("drew ${count(arrows, "arrow")}") }
+    if changed > 0 { parts.push("changed ${count(changed, "block")}") }
+    if gone > 0 { parts.push("removed ${count(gone, "block")}") }
+    if parts.len() > 0 { a.say("${call.who} ${std.text.join(parts, ", ")}${if a.desk.shown { "" } else { ". Ctrl Space shows the board" }}") }
+    .Ok(said)
+}
+
+/// The board as it is to be read now: with the words being written, and heights.
+pub fn App.board_now(a: App) -> Board {
+    let b = a.desk.board.clone()
+    let text = a.ed.text()
+    for k in mut b.blocks {
+        if k.id == a.desk.open && k.text != text { k.text = text.clone(); k.h = guess_high(text, k.w) }
+        if k.what is .Text && k.h <= 0.0 { k.h = guess_high(k.text, k.w) }
+    }
+    b
+}
+
+/// Another program wrote the files of this note. What it wrote is taken in as one step to undo.
+pub fn App.changed_outside(mut a: App, text: str, board: Option<SavedBoard>) {
+    a.settle_open()
+    a.remember()
+    if board is .Some(s) { a.desk.board = board_from(s, text) }
+    for k in mut a.desk.board.blocks { if k.id == MAIN { k.text = std.text.join(split_lines(text), "\n") } }
+    if a.desk.board.at(a.desk.open) is .None { a.desk.open = MAIN; a.desk.writing = false; a.load_open(true) }
+    else {
+        let t = a.desk.board.blocks[a.desk.board.at(a.desk.open) ?? 0].text.clone()
+        if t != a.ed.text() { a.ed.replace_text(t) }
+    }
+    a.refit()
+    a.tally()
+    a.say("Another program changed this note")
+}

@@ -1,0 +1,53 @@
+title Emaki/drawing a level with an agent
+wait 2400
+title
+keys 0
+wait 1000
+say a level, drawn as blocks and arrows
+wait 1900
+say circle what you are unsure about
+keys 3
+move 500 700,486
+down
+path 900 700,486 860,462 1080,462 1240,486 1262,552 1230,622 1040,642 800,640 676,612 664,540 706,484
+up
+keys v
+move 400 640,330
+wait 300
+say ask from the board, in your own words
+keys <c-j>
+wait 500
+type How could the player get into the part I circled? Add two ideas as blocks with arrows.
+wait 500
+keys <cr>
+wait 900
+say OpenCode reads the board (the wait is shortened)
+await
+say its blocks come in marked, beside your own
+wait 5200
+keys <esc>
+wait 500
+keys 0
+wait 1300
+say one key takes all of it back
+keys u
+wait 1500
+say or brings it back
+keys <c-r>
+wait 1500
+say then on to the game itself
+keys :
+wait 300
+type write this level into the game, with the first idea
+wait 500
+keys <cr>
+wait 900
+say it may change files in the project folder you chose (the wait is shortened)
+await
+say from sketch to level file
+wait 5500
+keys <esc>
+wait 300
+say
+title Emaki/think on a board, together
+wait 2800

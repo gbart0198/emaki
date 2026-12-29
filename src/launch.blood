@@ -2,9 +2,14 @@
 namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
-    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled,  Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
     /// Go to a line.
     Line(u64)
+    /// What is typed becomes the name of the chosen block, the label of the arrow, or the scale.
+    Named
+    Scaled
+    /// Which harness answers.
+    With(u64)
     /// Choose a typing sound.
     Voice(u64)
     /// Open the note with this place in the list.
@@ -22,12 +27,21 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Picture, "Add a picture…", "", "image picture"),
         (.Tidy, "Tidy up the board", "Ctrl G", "tidy"),
         (.SeeAll, "See the whole board", "", "all"),
+        (.Ask, "Ask an agent…", "Ctrl J", "ask agent"),
         (.Preview, "Show page beside the text", "Ctrl E", "pre preview"),
         (.Focus, "Focus on one paragraph", "Ctrl .", "focus"),
         (.Sounds, "Choose typing sound…", "", "sounds"),
         (.Sound, "Typing sound on or off", "Ctrl M", "sound mute"),
         (.Louder, "Typing sound louder", "", "louder"),
         (.Softer, "Typing sound softer", "", "softer"),
+        (.Name, "Name this block or arrow…", "R", "name label"),
+        (.Scale, "Set what a step of the dots is…", "", "scale"),
+        (.StopAgent, "Stop the agent", "", "stop"),
+        (.Accept, "Take the agent's blocks as mine", "", "accept"),
+        (.KeepAnswer, "Put the answer on the board", "", "keep"),
+        (.Harness, "Choose who answers…", "", "harness"),
+        (.Model, "Choose the agent's model…", "", "model"),
+        (.Project, "Choose the project folder agents may change…", "", "project"),
         (.Dusk, "Theme: Dusk", "", "dusk"),
         (.Paper, "Theme: Paper", "", "paper light"),
         (.Night, "Theme: Night", "", "night dark"),
@@ -119,6 +133,14 @@ pub fn find_sounds(query: str) -> Vec<Entry> {
     let all: Vec<Entry> = []
     let v = voices()
     for i in 0..v.len() { all.push(Entry { cmd: .Voice(i), title: v[i].name.clone(), hint: v[i].about.clone() }) }
+    ranked(move all, query)
+}
+
+pub fn harnesses() -> Vec<(str, str)> { [("OpenCode", "opencode"), ("Antigravity", "agy"), ("Pi", "pi"), ("Claude", "claude")] }
+pub fn find_harness(there: Vec<bool>, query: str) -> Vec<Entry> {
+    let all: Vec<Entry> = []
+    let h = harnesses()
+    for i in 0..h.len() { all.push(Entry { cmd: .With(i), title: h[i].0.clone(), hint: if i < there.len() && there[i] { "on this computer" } else { "not found" } }) }
     ranked(move all, query)
 }
 
