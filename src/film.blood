@@ -1,5 +1,5 @@
 /// The teaser: a script of typing and pointing, played in real time without a window, with every frame handed to an encoder.
-namespace calm
+namespace emaki
 
 pub enum Beat { Key(str), Release, Point { x: f32, y: f32 }, Down(u32), Up, Say(str), Hold(str), Title(str) }
 /// What only the film shows: a pointer, a picture held by it, and a line of words.

@@ -1,5 +1,5 @@
 /// Draws the board: blocks, ink, what is chosen, and the bar of tools.
-namespace calm
+namespace emaki
 
 /// What the marker and the highlighter can be. The first is the colour of the text.
 priv fn pen(c: Inks, i: u64) -> ui.Color {

@@ -1,5 +1,5 @@
 /// The window, the loop, and everything that touches the disk, the clipboard and the speaker.
-namespace calm
+namespace emaki
 
 priv fn folder(which: u32) -> str needs { Native } {
     let b: Vec<u8> = Vec.zeroed_u8(2048)
@@ -137,8 +137,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
     // --film FILE FOLDER does the same in real time, and writes a film and the times of its keys.
     let filmed = args.len() >= 3 && args[0] == "--film"
     let trial = filmed || (args.len() >= 3 && args[0] == "--shots")
-    let dir = if trial { args[2].clone() } else { "${folder(1)}/Calm Notes" }
-    let conf = if trial { "$dir/settings.json" } else { "${folder(2)}/calm-notes/settings.json" }
+    let dir = if trial { args[2].clone() } else { "${folder(1)}/Emaki" }
+    let conf = if trial { "$dir/settings.json" } else { "${folder(2)}/emaki/settings.json" }
     let _ = (try std.sys.Fs.make_dir_all(dir)).ok()
     let a = App.new()
     let disk = Disk {}
@@ -171,7 +171,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
     let shown: u64 = 0
     let px: Vec<u8> = if filmed { Vec.zeroed_u8(2560 * 1440 * 4) } else { [] }
     let taps: Vec<str> = []
-    if filmed { a.film.on = true; a.film.title = "Calm Notes/a quiet place to write, draw and think"; a.film.title_on = true; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
+    if filmed { a.film.on = true; a.film.title = "Emaki/a quiet place to write, draw and think"; a.film.title_on = true; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
     let script = if trial && !filmed { read_script(args[1]) } else { [] }
     let step: u64 = 0
     let due: u64 = 0
@@ -280,7 +280,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
                 .Folder => Native.open(dir.replace("/", "\\"))
                 .Open(url) => if url.starts_with("https://") || url.starts_with("http://") { Native.open(url) }
                 .Settings => {
-                    let _ = (try { if !trial { std.sys.Fs.make_dir_all("${folder(2)}/calm-notes")? }; std.sys.write_text(conf, std.json.encode(a.settings()))? }).ok()
+                    let _ = (try { if !trial { std.sys.Fs.make_dir_all("${folder(2)}/emaki")? }; std.sys.write_text(conf, std.json.encode(a.settings()))? }).ok()
                 }
                 .FullScreen => { let _ = r.send(mut a, ui.app.MAIN, Msg.Lift) { mut _a, move _m, mut c => c.fullscreen() } }
                 .Quit => if !a.unsaved() { r.request_quit() }
@@ -348,7 +348,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
     save(mut a, dir, mut disk)
     if a.unsaved() && !trial {
         // The usual place refused. The words go where settings go, rather than nowhere.
-        let rescue = "${folder(2)}/calm-notes/rescued"
+        let rescue = "${folder(2)}/emaki/rescued"
         let _ = (try std.sys.Fs.make_dir_all(rescue)).ok()
         a.settle_open()
         let _ = (try std.sys.Fs.write_atomic(fresh_path(rescue), a.whole_text())).ok()
@@ -357,7 +357,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
 } }
 
 priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let name = if a.ed.is_empty() { "Calm Notes" } else { let t = title_of(a.ed.lines); if t.len() > 0 { t } else { "Calm Notes" } }
+    let name = if a.ed.is_empty() { "Emaki" } else { let t = title_of(a.ed.lines); if t.len() > 0 { t } else { "Emaki" } }
     sh.window_with(ui.app.MAIN, name, ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.Size { w: if a.film.on { 1280.0 } else { 1060.0 }, h: 720.0 }, min: .Some(ui.Size { w: 380.0, h: 320.0 }) }
         theme: if a.theme is .Paper { .Light } else { .Dark }

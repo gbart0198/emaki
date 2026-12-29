@@ -1,11 +1,13 @@
-# Calm Notes
+# Emaki
+
+An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
 
 [Watch the teaser](film/teaser.mp4) (51 seconds, with sound). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
 
-Then start `dist/Calm Notes.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Calm Notes.exe" some.md`.
-Notes are plain `.md` files in `Documents/Calm Notes`, saved by themselves a moment after you stop typing.
+Then start `dist/Emaki.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Emaki.exe" some.md`.
+Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
 
 | Keys | |
 |---|---|
@@ -42,8 +44,8 @@ text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl
 ```sh
 . ./env.sh                      # Blood and Clang on the path
 blood test src/
-blood build -o "dist/Calm Notes.exe" && cp -r fonts sounds dist/
-"dist/Calm Notes.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
+blood build -o "dist/Emaki.exe" && cp -r fonts sounds dist/
+"dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
 | File | |
@@ -53,7 +55,7 @@ blood build -o "dist/Calm Notes.exe" && cp -r fonts sounds dist/
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
-| `src/sound.blood`, `native/calm_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |
+| `src/sound.blood`, `native/emaki_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |
 | `src/film.blood`, `film/` | the teaser, played from `film/teaser.txt` |
 | `src/main.blood`, `src/files.blood` | window, files, clipboard |
 

@@ -1,5 +1,5 @@
 /// The Markdown page beside the editor: parses a note and says where every word of it goes. Drawn in view.blood.
-namespace calm
+namespace emaki
 
 pub const MONO: u8 = 16
 pub const MONO_BOLD: u8 = 17

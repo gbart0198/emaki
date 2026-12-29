@@ -1,4 +1,4 @@
-namespace calm
+namespace emaki
 
 fn page_of(src: str) -> Page { build_page(src, 400.0, 16.0, Meter {}).0 }
 

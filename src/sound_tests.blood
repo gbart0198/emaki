@@ -1,4 +1,4 @@
-namespace calm
+namespace emaki
 
 /// The middle of a sound's spectrum in Hz, by a plain Fourier sum up to 8 kHz.
 fn centre(pcm: Vec<f32>) -> f32 {

@@ -1,5 +1,5 @@
 /// The editor: lines, a cursor and Vim's keys. Pure: a key goes in, the text changes. Nothing here knows about windows.
-namespace calm
+namespace emaki
 
 @derive(Copy, Eq) pub struct Key { pub ch: u32, pub ctrl: bool = false }
 

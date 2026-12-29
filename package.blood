@@ -1,7 +1,7 @@
 Package {
-    name: "calm"
+    name: "emaki"
     version: "0.1.0"
-    entry: "calm.main"
+    entry: "emaki.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
@@ -10,9 +10,9 @@ Package {
         Dep { name: "md", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["calm_*"]
+        symbols: ["emaki_*"]
         windows: Link {
-            c_sources: ["native/calm_win.c"]
+            c_sources: ["native/emaki_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
             libs: ["ole32", "shell32", "user32", "uuid", "comctl32", "comdlg32", "gdi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]

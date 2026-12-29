@@ -1,5 +1,5 @@
 /// Lines of text measured in cells of the writing font: where a long line wraps, and what each line is in Markdown.
-namespace calm
+namespace emaki
 
 pub fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 pub fn max(a: u64, b: u64) -> u64 { if a > b { a } else { b } }

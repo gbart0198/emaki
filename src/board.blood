@@ -1,5 +1,5 @@
 /// The board: a wide sheet with blocks on it. A block is writing, a picture or a drawing, and any block can be drawn on.
-namespace calm
+namespace emaki
 
 @derive(Copy, Eq) pub enum What { Text, Picture, Ink }
 

@@ -1,5 +1,5 @@
 /// Working on the board: tools, selecting, moving, drawing, looking around. The board itself is in board.blood.
-namespace calm
+namespace emaki
 
 @derive(Copy, Eq) pub enum Tool { Pick, Write, Marker, Highlighter, Eraser }
 

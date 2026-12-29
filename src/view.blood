@@ -1,5 +1,5 @@
 /// Draws the app. Text and shapes are painted at their places; what moves is a spring on its way there.
-namespace calm
+namespace emaki
 
 @derive(Copy) pub struct Inks { bg: ui.Color, panel: ui.Color, text: ui.Color, muted: ui.Color, faint: ui.Color, accent: ui.Color }
 

@@ -110,26 +110,26 @@ static DWORD WINAPI speak(LPVOID unused) {
     return 0;
 }
 
-int32_t calm_sound_open(void) {
+int32_t emaki_sound_open(void) {
     wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     worker = wake ? CreateThread(NULL, 0, speak, NULL, 0, NULL) : NULL;
     return worker != NULL;
 }
-void calm_sound_close(void) {
+void emaki_sound_close(void) {
     if (!worker) return;
     InterlockedExchange(&quitting, 1);
     SetEvent(wake);
     WaitForSingleObject(worker, 500);
 }
 // Clips are loaded once, before anything plays.
-void calm_sound_load(uint32_t slot, const float *pcm, size_t n) {
+void emaki_sound_load(uint32_t slot, const float *pcm, size_t n) {
     if (slot >= SLOTS || clips[slot].pcm) return;
     float *copy = malloc(n * sizeof(float));
     if (!copy) return;
     memcpy(copy, pcm, n * sizeof(float));
     clips[slot] = (Clip){ copy, (uint32_t)n };
 }
-void calm_sound_play(uint32_t slot, float gain, float pan, float rate) {
+void emaki_sound_play(uint32_t slot, float gain, float pan, float rate) {
     if (slot >= SLOTS || !clips[slot].pcm || !worker) return;
     AcquireSRWLockExclusive(&lock);
     int best = 0; double oldest = -1.0;
@@ -149,7 +149,7 @@ static size_t utf8(const wchar_t *w, uint8_t *out, size_t cap) {
     return (size_t)n - 1;
 }
 // 0: the folder of this program, 1: Documents, 2: settings.
-uint64_t calm_folder(uint32_t which, uint8_t *out, size_t cap) {
+uint64_t emaki_folder(uint32_t which, uint8_t *out, size_t cap) {
     if (which == 0) {
         wchar_t p[1024];
         DWORD n = GetModuleFileNameW(NULL, p, 1024);
@@ -164,7 +164,7 @@ uint64_t calm_folder(uint32_t which, uint8_t *out, size_t cap) {
     return got;
 }
 // Opens a web page or a folder. The caller lets nothing else through.
-void calm_open(const uint8_t *s, size_t n) {
+void emaki_open(const uint8_t *s, size_t n) {
     wchar_t w[2048];
     int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, w, 2047);
     if (k <= 0) return;
@@ -191,8 +191,8 @@ static int wide(const uint8_t *s, size_t n, wchar_t *w, int cap) {
     for (int i = 0; i < k; i++) if (w[i] == L'/') w[i] = L'\\';
     return k;
 }
-// Decodes a file, no side longer than `most`, turned the way the camera was held. calm_image_pixels hands the pixels over.
-int32_t calm_image_open(const uint8_t *path, size_t n, uint32_t most, uint32_t *w, uint32_t *h) {
+// Decodes a file, no side longer than `most`, turned the way the camera was held. emaki_image_pixels hands the pixels over.
+int32_t emaki_image_open(const uint8_t *path, size_t n, uint32_t most, uint32_t *w, uint32_t *h) {
     wchar_t p[2048]; IWICImagingFactory *f = wic();
     IWICBitmapDecoder *d = NULL; IWICBitmapFrameDecode *fr = NULL; IWICBitmapScaler *sc = NULL; IWICFormatConverter *co = NULL; IWICBitmapFlipRotator *ro = NULL; IWICMetadataQueryReader *me = NULL;
     int32_t ok = 0;
@@ -232,7 +232,7 @@ done:
     if (d) IWICBitmapDecoder_Release(d);
     return ok;
 }
-int32_t calm_image_pixels(uint8_t *out, size_t n) {
+int32_t emaki_image_pixels(uint8_t *out, size_t n) {
     if (!picture || n < (size_t)picture_w * picture_h * 4) return 0;
     memcpy(out, picture, (size_t)picture_w * picture_h * 4);
     free(picture); picture = NULL;
@@ -251,7 +251,7 @@ static uint64_t names(HDROP d, uint8_t *out, size_t cap) {
     return at;
 }
 // A picture on the clipboard is saved as a PNG at `to` (answers 1). Copied files answer with their names and 2 in the top byte.
-uint64_t calm_clip_picture(const uint8_t *to, size_t n, uint8_t *files, size_t cap) {
+uint64_t emaki_clip_picture(const uint8_t *to, size_t n, uint8_t *files, size_t cap) {
     wchar_t p[2048]; uint64_t got = 0;
     if (!OpenClipboard(NULL)) return 0;
     HDROP drop = (HDROP)GetClipboardData(CF_HDROP);
@@ -284,7 +284,7 @@ uint64_t calm_clip_picture(const uint8_t *to, size_t n, uint8_t *files, size_t c
 static HWND window;
 static BOOL CALLBACK find_window(HWND h, LPARAM unused) { (void)unused; if (IsWindowVisible(h) && !GetWindow(h, GW_OWNER)) { window = h; return FALSE; } return TRUE; }
 
-uint64_t calm_pick_picture(uint8_t *out, size_t cap) {
+uint64_t emaki_pick_picture(uint8_t *out, size_t cap) {
     wchar_t p[2048] = L"";
     OPENFILENAMEW o = { .lStructSize = sizeof o, .hwndOwner = window, .lpstrFile = p, .nMaxFile = 2048, .Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
         .lpstrFilter = L"Pictures\0*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tif;*.tiff;*.webp;*.heic\0Everything\0*.*\0" };
@@ -306,13 +306,13 @@ static LRESULT CALLBACK on_window(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR i
     if (m == WM_NCDESTROY) RemoveWindowSubclass(h, on_window, 1);
     return DefSubclassProc(h, m, w, l);
 }
-int32_t calm_drops_begin(void) {
+int32_t emaki_drops_begin(void) {
     EnumThreadWindows(GetCurrentThreadId(), find_window, 0);
     if (!window) return 0;
     DragAcceptFiles(window, TRUE);
     return SetWindowSubclass(window, on_window, 1, 0);
 }
-uint64_t calm_drops_take(uint8_t *out, size_t cap, float *x, float *y) {
+uint64_t emaki_drops_take(uint8_t *out, size_t cap, float *x, float *y) {
     if (!dropped_n || dropped_n > cap) return 0;
     float k = 96.0f / (float)GetDpiForWindow(window);
     uint64_t n = dropped_n;
@@ -323,7 +323,7 @@ uint64_t calm_drops_take(uint8_t *out, size_t cap, float *x, float *y) {
 
 // For the teaser: hands frames to an encoder.
 static HANDLE film_in, film_run;
-int32_t calm_film_open(const uint8_t *cmd, size_t n) {
+int32_t emaki_film_open(const uint8_t *cmd, size_t n) {
     wchar_t w[4096]; HANDLE rd = NULL;
     int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)cmd, (int)n, w, 4095);
     if (k <= 0) return 0;
@@ -338,7 +338,7 @@ int32_t calm_film_open(const uint8_t *cmd, size_t n) {
     if (ok) { CloseHandle(pi.hThread); film_run = pi.hProcess; }
     return ok;
 }
-void calm_film_frame(const uint8_t *px, size_t n, uint32_t times) {
+void emaki_film_frame(const uint8_t *px, size_t n, uint32_t times) {
     while (times--) for (size_t at = 0; at < n;) { DWORD wrote = 0; if (!WriteFile(film_in, px + at, (DWORD)(n - at), &wrote, NULL) || !wrote) return; at += wrote; }
 }
-void calm_film_close(void) { CloseHandle(film_in); WaitForSingleObject(film_run, 60000); CloseHandle(film_run); }
+void emaki_film_close(void) { CloseHandle(film_in); WaitForSingleObject(film_run, 60000); CloseHandle(film_run); }

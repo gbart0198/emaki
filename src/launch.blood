@@ -1,5 +1,5 @@
 /// The launcher: what can be done, and finding it by typing a few letters.
-namespace calm
+namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
     NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit

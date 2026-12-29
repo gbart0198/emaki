@@ -1,5 +1,5 @@
 /// The app without its window: everything it knows, and what each message changes. What has to happen outside goes into `out`.
-namespace calm
+namespace emaki
 
 @derive(Copy, Eq) pub enum Theme { Dusk, Paper, Night }
 

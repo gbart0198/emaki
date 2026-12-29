@@ -1,4 +1,4 @@
-namespace calm
+namespace emaki
 
 /// Types `keys` into `text` from the top (^ is Esc, ¶ Enter) and gives the text back with the cursor as |.
 fn after(text: str, keys: str) -> str {

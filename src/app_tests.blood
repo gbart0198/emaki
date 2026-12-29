@@ -1,4 +1,4 @@
-namespace calm
+namespace emaki
 
 fn has(a: App, want: str) -> bool {
     for o in a.out { match o { .Save => if want == "save" { return true }, .Load(p) => if want == "load $p" { return true }, .Copy(s) => if want == "copy $s" { return true }, .Quit => if want == "quit" { return true }, _ => {} } }

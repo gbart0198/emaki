@@ -1,5 +1,5 @@
 /// Notes as plain .md files in one folder, and the settings beside other programs' settings.
-namespace calm
+namespace emaki
 
 @derive(std.Json) pub struct Settings {
     pub theme: str = "dusk", pub zoom: u64 = 10, pub sound: str = "Cream", pub volume: u64 = 3, pub focus: bool = false, pub split: bool = false
