@@ -17,7 +17,7 @@ jobs:
     env:
       BLOOD_CC: C:/Program Files/LLVM/bin/clang.exe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Blood 0.0.26
         run: |
           curl -fsSLo blood.zip https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip
@@ -31,7 +31,7 @@ jobs:
         run: . ./env.sh; blood check; blood test src/
       - name: Build
         run: sh release.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: emaki-unsigned
           path: release/*.zip
