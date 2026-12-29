@@ -16,7 +16,7 @@ pub fn side(path: str) -> str { "${if path.ends_with(".md") { path[0..path.len()
 /// that version, and ours goes beside it.
 pub struct Disk { pub text: str = "", pub board: str = "" }
 
-priv fn save(mut a: App, dir: str, mut on_disk: Disk) needs { std.sys.Fs, std.sys.Clock } {
+pub fn save(mut a: App, dir: str, mut on_disk: Disk) needs { std.sys.Fs, std.sys.Clock } {
     let disk = on_disk.text.clone()
     save_note(mut a, dir, mut disk, mut on_disk.board)
     on_disk.text = disk
@@ -294,6 +294,8 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let a = App.new()
     let disk = Disk {}
     if (try { std.json.decode<Settings>(std.sys.Fs.read_text(conf)?)? }).ok() is .Some(s) { a.apply_settings(s) }
+    a.notes_dir = dir.replace("\\", "/")
+    a.docs = folder(1).replace("\\", "/")
     a.keys_path = if trial { "$dir/keys.vim" } else { "$home/keys.vim" }
     let keyed = when_changed(a.keys_path)
     take_keys(mut a, false)
@@ -372,6 +374,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let fetch_to = ""
     let next_look: u64 = 0
     let temp = folder(4)
+    let named = ""
     if !trial {
         let u = remembered(home)
         if u.going.len() > 0 {
@@ -471,7 +474,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     let _ = r.with_window(ui.app.MAIN) { w => got = w.clipboard_read() }
                     if got is .Some(s) { a.paste(s) }
                 }
-                .ReadNotes => { save(mut a, dir, mut disk); a.notes = read_notes(dir); a.refind() }
+                .ReadNotes => { save(mut a, dir, mut disk); a.notes = read_notes(dir, a.elsewhere); a.refind() }
                 .PickPicture => {
                     let name: Vec<u8> = Vec.zeroed_u8(4096)
                     let n = Native.pick_picture(mut name)
@@ -503,7 +506,14 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     } else { a.show("", "", .None); a.toast = "Cleared" }
                     a.toast_on = true
                 }
-                .Folder => Native.open(dir.replace("/", "\\"))
+                .Folder => Native.open((if a.path.len() > 0 { folder_of(a.path) } else { dir }).replace("/", "\\"))
+                .Told => { if !a.unsaved() { a.say_saved() } }
+                .Name { path } => name_note(mut a, path, dir, mut disk)
+                .PickSaveDir => {
+                    let name: Vec<u8> = Vec.zeroed_u8(4096)
+                    let n = Native.pick_folder(mut name)
+                    if n > 0 { a.picked_save_dir((std.text.from_utf8_slice(name[0..n]) ?? "").replace("\\", "/")) }
+                }
                 .Open(url) => if url.starts_with("https://") || url.starts_with("http://") { Native.open(url) }
                 .Keys => { if !(std.sys.Fs.exists(a.keys_path) ?? false) { let _ = (try { if !trial { std.sys.Fs.make_dir_all(home)? }; std.sys.write_text(a.keys_path, keys_template())? }).ok() } }
                 .Settings => {
@@ -654,6 +664,10 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             }
             r.invalidate(ui.app.MAIN)
         }
+        // Whether the name being written is free, said while it is written.
+        if a.save_target() is .Some(t) {
+            if t != named { named = t.clone(); a.taken = if is_taken(t, a.path) { t.clone() } else { "" }; r.invalidate(ui.app.MAIN) }
+        } else if named.len() > 0 { named = ""; a.taken = ""; r.invalidate(ui.app.MAIN) }
         if live {
             // Which note is open, for the command to find.
             let mine = std.json.encode(Open { pid: Native.pid().to_u64(), path: a.path.clone(), title: title_of(a.ed.lines), selected: if a.desk.shown { a.desk.picked.clone() } else { [] }, at: 0 })
@@ -796,7 +810,7 @@ priv fn start_setup(setup: str, note: str) -> bool needs { std.sys.Process } {
 }
 
 priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let name = if a.ed.is_empty() { "Emaki" } else { let t = title_of(a.ed.lines); if t.len() > 0 { t } else { "Emaki" } }
+    let name = if a.ed.is_empty() { "Emaki" } else { let t = if a.is_draft() { title_of(a.ed.lines) } else { note_name(a.path, a.note_title()) }; if t.len() > 0 { t } else { "Emaki" } }
     sh.window_with(ui.app.MAIN, name, ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.Size { w: if a.film.on { 1280.0 } else if a.still { a.w } else { 1060.0 }, h: if a.still { a.h } else { 720.0 } }, min: .Some(ui.Size { w: 380.0, h: 320.0 }) }
         theme: if a.theme is .Paper { .Light } else { .Dark }

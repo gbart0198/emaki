@@ -298,7 +298,7 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
     let rows = v.spring("rows", max(1, n).to_f32(), motion.SETTLE)
     let sel = v.spring("sel", l.sel.to_f32(), motion.SNAP)
     let top = v.spring("top", l.top.to_f32(), motion.SNAP)
-    let h = FIELD_H + 12.0 + rows * ENTRY_H
+    let h = FIELD_H + 12.0 + rows * ENTRY_H + a.launch_foot()
     let shown = ui.clamp01(open * 1.7)
     // What lies behind steps back.
     v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c.bg.with_alpha(0.45 * shown)) }) })
@@ -321,8 +321,15 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
         let query = l.query.clone()
         while query.len() > 0 && v.measure_text(query, big) > w - tx - 30.0 { let i = min(next_at(query, 0) + 3, query.len()); query = query[query.floor_char_boundary(i)..query.len()].clone() }
         let qw = v.measure_text(query, big)
-        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else if l.list is .Naming { "What is it called?" } else if l.list is .Scaling { "1 m, 2 tiles, 10 s…" } else if l.list is .Asking { "What should ${harnesses()[a.harness].0} do?" } else if l.list is .Harness { "Who should answer?" } else if l.list is .Binds { "Which key? Try a word, a key or a mode" } else if l.list is .Model { "Which model?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
-        else { ink(mut v, query, tx, 16.0, 17.0, ui.FACE_REGULAR, c.text) }
+        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else if l.list is .Naming { "What is it called?" } else if l.list is .Scaling { "1 m, 2 tiles, 10 s…" } else if l.list is .Asking { "What should ${harnesses()[a.harness].0} do?" } else if l.list is .Harness { "Who should answer?" } else if l.list is .Binds { "Which key? Try a word, a key or a mode" } else if l.list is .Saving { "What is it called?" } else if l.list is .Model { "Which model?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
+        else { if l.whole { block(mut v, tx - 2.0, 15.0, qw + 5.0, 26.0, c.accent.with_alpha(0.3), 4.0) }; ink(mut v, query, tx, 16.0, 17.0, ui.FACE_REGULAR, c.text) }
+        if l.list is .Saving {
+            if l.query.len() > 0 { ink(mut v, ".md", tx + qw + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
+            let y = FIELD_H + 12.0 + rows * ENTRY_H
+            block(mut v, 0.0, y - 1.0, w, 1.0, c.text.with_alpha(0.07), 0.0)
+            let line = fitted(mut v, a.save_line(), ui.Font.sized(12.5, ui.FACE_REGULAR), w - 44.0)
+            ink(mut v, line, 22.0, y + 8.5, 12.5, ui.FACE_REGULAR, if a.taken.len() > 0 { c.text } else { c.muted })
+        }
         block(mut v, tx + qw + 1.0, 17.0, 2.0, 22.0, c.accent.with_alpha(if a.lit { 1.0 } else { 0.0 }), 1.0)
         if l.found.len() == 0 { ink(mut v, if l.list is .Commands { "No command like that" } else if l.list is .Asking { "It sees this board and what you chose on it" } else { "Nothing like that" }, 22.0, FIELD_H + 16.0, 14.5, ui.FACE_REGULAR, c.muted) }
         let first = less(top.to_u64(), 0)

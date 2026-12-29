@@ -21,7 +21,7 @@ test "letters find commands" {
     assert find_commands("pap")[0].cmd == .Paper
     assert find_commands("newn")[0].cmd == .NewNote
     assert find_commands("12")[0].cmd == .Line(12)
-    assert find_commands("").len() == 46
+    assert find_commands("").len() == 47
     assert find_commands("zzzz").len() == 0
     let e = find_commands("theme n")[0].hits.clone()
     assert e.len() == 6

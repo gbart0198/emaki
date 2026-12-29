@@ -1,0 +1,202 @@
+/// Giving a note its name and its place. Until then it is a draft: saved all the same, under the day and the time, so that
+/// nothing is ever lost. Here is what the overlay knows; the moving of files is at the end.
+namespace emaki
+
+/// The folder of a file, and its name.
+pub fn folder_of(path: str) -> str { let at: u64 = 0; for i in 0..path.len() { if path.byte(i) == '/' { at = i } }; path[0..at].clone() }
+pub fn name_of(path: str) -> str { let f = folder_of(path); if f.len() == 0 { path.clone() } else { path[f.len() + 1..path.len()].clone() } }
+
+/// Whether a file is called after a day and a time, as Emaki calls what has no name yet: "2026-12-29 1046.md", also with " (2)".
+pub fn draft_name(name: str) -> bool {
+    if name.len() < 18 || !name.ends_with(".md") { return false }
+    let shape = "0000-00-00 0000"
+    for i in 0..shape.len() {
+        let (s, c) = (shape.byte(i), name.byte(i))
+        if s == '0' { if c < '0' || c > '9' { return false } } else if c != s { return false }
+    }
+    let rest = name[15..name.len() - 3].clone()
+    if rest.len() == 0 { return true }
+    if rest.len() < 4 || !rest.starts_with(" (") || !rest.ends_with(")") { return false }
+    for c in rest[2..rest.len() - 1].chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+/// Whether the person has not named this note yet.
+pub fn App.is_draft(a: App) -> bool { a.path.len() == 0 || (same_file(folder_of(a.path), a.notes_dir) && draft_name(name_of(a.path))) }
+
+/// What is left of a name when Windows has to take it as a file's. Nothing, if nothing is.
+pub fn file_name(s: str) -> str {
+    let out = ""
+    for c in s.trim().chars() { if c < 32 || c == '<' || c == '>' || c == ':' || c == '"' || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*' { if !out.ends_with(" ") { out = "$out " } } else if c != ' ' || !out.ends_with(" ") { std.text.push_char(mut out, c) } }
+    if out.len() > 3 && small(out[out.floor_char_boundary(out.len() - 3)..out.len()].clone()) == ".md" { out = out[0..out.len() - 3].clone() }
+    if out.len() > 120 { out = out[0..out.floor_char_boundary(120)].clone() }
+    while out.len() > 0 && (out.ends_with(".") || out.ends_with(" ")) { out = out[0..out.len() - 1].clone() }
+    out = out.trim().clone()
+    // Names that Windows keeps for itself, whatever follows them.
+    let first = small(out.split(".")[0].clone())
+    for w in ["con", "prn", "aux", "nul"] { if first == w { return "Note $out" } }
+    if first.len() == 4 && (first.starts_with("com") || first.starts_with("lpt")) && first.byte(3) >= '0' && first.byte(3) <= '9' { return "Note $out" }
+    out
+}
+
+/// A folder as people say it: from Documents on, if it is in there.
+pub fn App.said_folder(a: App, dir: str) -> str {
+    let d = dir.replace("\\", "/")
+    let up = a.docs
+    if up.len() > 0 && d.len() >= up.len() && same_file(d[0..d.floor_char_boundary(up.len())].clone(), up) && (d.len() == up.len() || d.byte(up.len()) == '/') { return "Documents${d[up.len()..d.len()]}".replace("/", " › ") }
+    d.replace("/", " › ")
+}
+
+/// The title of the note itself, wherever the caret is.
+pub fn App.note_title(a: App) -> str {
+    if a.desk.open == MAIN { return title_of(a.ed.lines) }
+    for b in a.desk.board.blocks { if b.id == MAIN { return title_of(split_lines(b.text)) } }
+    ""
+}
+
+pub fn App.ask_name(mut a: App) {
+    if a.agent.on && a.agent.note == a.path { a.say("${a.agent.who} is at work on this note; save it under a name when it is done"); return }
+    let title = file_name(a.note_title())
+    let name = if !a.is_draft() { file_name(name_of(a.path)) } else if title.len() > 0 { title } else { "Untitled" }
+    a.save_dirs = []
+    if !a.is_draft() { a.add_save_dir(folder_of(a.path)) }
+    a.add_save_dir(a.notes_dir.clone())
+    for p in a.elsewhere.clone() { if a.save_dirs.len() < 6 { a.add_save_dir(folder_of(p)) } }
+    a.list(.Saving)
+    a.launch.query = name
+    a.launch.whole = true
+    a.refind()
+}
+priv fn App.add_save_dir(mut a: App, dir: str) { for d in a.save_dirs { if same_file(d, dir) { return } }; if dir.len() > 0 { a.save_dirs.push(dir.clone()) } }
+/// A folder from Windows' picker comes first and is the chosen one.
+pub fn App.picked_save_dir(mut a: App, dir: str) {
+    a.save_dirs.retain { d => !same_file(d, dir) }
+    let all: Vec<str> = [dir.clone()]
+    for d in a.save_dirs { all.push(d.clone()) }
+    a.save_dirs = all
+    a.launch.sel = 0
+    a.refind()
+}
+pub fn App.save_rows(a: App) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for i in 0..a.save_dirs.len() {
+        let d = a.save_dirs[i]
+        out.push(Entry { cmd: .SaveIn(i), title: if name_of(d).len() > 0 { name_of(d) } else { d.clone() }, hint: a.said_folder(folder_of(d)) })
+    }
+    out.push(Entry { cmd: .SaveElsewhere, title: "Another folder…" })
+    out
+}
+/// The file it would become now.
+pub fn App.save_target(a: App) -> Option<str> {
+    if !a.open || !(a.launch.list is .Saving) { return .None }
+    let name = file_name(a.launch.query)
+    if name.len() == 0 || a.launch.sel >= a.save_dirs.len() { return .None }
+    .Some("${a.save_dirs[a.launch.sel]}/$name.md")
+}
+/// The line under the folders.
+pub fn App.save_line(a: App) -> str {
+    if a.launch.sel >= a.save_dirs.len() { return "Enter opens a window to choose a folder" }
+    if a.save_target() is .Some(t) {
+        if a.taken == t { return "There is already a note called that in ${a.said_folder(folder_of(t))}" }
+        return "Saves to ${a.said_folder(folder_of(t))} › ${name_of(t)}"
+    }
+    "It needs a name"
+}
+
+/// Enter or a click on a row of the overlay.
+pub fn App.save_row(mut a: App, i: u64) {
+    a.launch.sel = i
+    if i >= a.save_dirs.len() { a.out.push(.PickSaveDir); return }
+    if a.save_target() is .Some(t) && a.taken != t { a.open = false; a.out.push(.Name { path: t }) }
+}
+/// `:w some name` goes past the overlay, into the folder the note is in.
+pub fn typed_name(q: str) -> Option<str> {
+    for w in ["w ", "write ", "sav ", "saveas "] { if q.starts_with(w) { let n = file_name(q[w.len()..q.len()].clone()); if n.len() > 0 { return .Some(n) } } }
+    .None
+}
+
+/// Copies one file to where there is none yet, and looks whether all of it arrived.
+priv fn copy_new(from: str, to: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions { overwrite: .FailIfExists })).ok() is .None { return false }
+    let (x, y) = ((try std.sys.Fs.stat(from)).ok(), (try std.sys.Fs.stat(to)).ok())
+    if x is .Some(p) && y is .Some(q) { p.len == q.len } else { false }
+}
+/// Fills a new folder with what is in another. Anything that cannot be copied makes it a failure.
+priv fn fill_folder(from: str, to: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.list(from) {
+        .Err(_) => false
+        .Ok(all) => {
+            for f in all {
+                let ok = if f.kind is .File { copy_new("$from/${f.name}", "$to/${f.name}") } else if f.kind is .Dir { (try std.sys.Fs.create_dir_mode("$to/${f.name}", 0o755)).ok() is .Some(_) && fill_folder("$from/${f.name}", "$to/${f.name}") } else { false }
+                if !ok { return false }
+            }
+            true
+        }
+    }
+}
+/// Copies a note with everything that belongs to it, over nothing that is there. When it fails, only what it made goes again.
+priv fn copy_note(from: str, to: str) -> bool needs { std.sys.Fs } {
+    // Not knowing whether there are pictures is no reason to leave them behind.
+    let more = std.sys.Fs.exists(side(from)) ?? true
+    if more {
+        // Fails when it is there already, and then it is somebody else's.
+        if (try std.sys.Fs.create_dir_mode(side(to), 0o755)).ok() is .None { return false }
+        if !fill_folder(side(from), side(to)) { let _ = (try std.sys.Fs.remove_tree(side(to))).ok(); return false }
+    }
+    if copy_new(from, to) { return true }
+    if more { let _ = (try std.sys.Fs.remove_tree(side(to))).ok() }
+    false
+}
+/// Moves it: a whole copy first, and only then the old one goes. If that one cannot go, there are two, which is better than none.
+priv fn move_note(from: str, to: str) -> bool needs { std.sys.Fs } {
+    if !copy_note(from, to) { return false }
+    if (try std.sys.Fs.remove(from)).ok() is .Some(_) { let _ = (try std.sys.Fs.remove_tree(side(from))).ok() }
+    true
+}
+
+/// Whether a note, or what belongs to one, has this name already.
+pub fn is_taken(path: str, own: str) -> bool needs { std.sys.Fs } { !same_file(path, own) && ((std.sys.Fs.exists(path) ?? true) || (std.sys.Fs.exists(side(path)) ?? true)) }
+
+/// Saves the open note under a name. A draft gets it; a note that has one stays, and the copy is the one that is open then.
+pub fn name_note(mut a: App, to: str, dir: str, mut disk: Disk) needs { std.sys.Fs, std.sys.Clock } {
+    if a.agent.on && a.agent.note == a.path { a.say("${a.agent.who} is at work on this note; save it under a name when it is done"); return }
+    let draft = a.is_draft()
+    // An empty note gets a file too, when somebody asks for it.
+    if a.path.len() == 0 && a.ed.is_empty() && !a.desk.board.used() {
+        a.path = fresh_path(dir)
+        if (try std.sys.Fs.write_atomic(a.path, "")).ok() is .None { a.path = ""; a.say("Could not save to ${a.said_folder(dir)}"); return }
+        disk = Disk {}
+    }
+    a.desk.rev += 1
+    save(mut a, dir, mut disk)
+    // What went wrong has been said.
+    if a.unsaved() || a.path.len() == 0 { return }
+    let from = a.path.clone()
+    if same_file(from, to) { a.say_saved(); return }
+    let into = folder_of(to)
+    // Not among a note's own pictures.
+    let up = into.clone()
+    while up.len() > 0 { if same_file(up, side(from)) { a.say("That folder holds this note's pictures; choose another"); return }; up = folder_of(up) }
+    if (try std.sys.Fs.make_dir_all(into)).ok() is .None { a.say("Could not save to ${a.said_folder(into)}"); return }
+    if is_taken(to, from) { a.say("There is already a note called ${name_of(to)} there"); return }
+    if !(if draft { move_note(from, to) } else { copy_note(from, to) }) { a.say("Could not save to ${a.said_folder(into)}"); return }
+    a.path = to.clone()
+    // What another note of this name was once allowed is not for this one.
+    a.projects.retain { p => !same_file(p.note, to) }
+    if draft {
+        // What was allowed for this note, and what was asked about it, goes with it.
+        for p in mut a.projects { if p.note == from { p.note = to.clone() } }
+        if a.agent.note == from { a.agent.note = to.clone() }
+    } else { a.agent.project = ""; a.agent.said_on = false }
+    a.elsewhere.retain { p => !same_file(p, to) && (!draft || !same_file(p, from)) }
+    if !same_file(into, a.notes_dir) {
+        let all: Vec<str> = [to.clone()]
+        for p in a.elsewhere { if all.len() < 200 { all.push(p.clone()) } }
+        a.elsewhere = all
+    }
+    a.out.push(.Settings)
+    // The board in words names its files in full, so it is written once more.
+    a.desk.rev += 1
+    save(mut a, dir, mut disk)
+    if !a.unsaved() { a.say_saved() }
+}
+pub fn App.say_saved(mut a: App) { if a.path.len() > 0 { a.say("Saved as ${name_of(a.path)} in ${a.said_folder(folder_of(a.path))}") } else { a.say("There is nothing to save yet") } }

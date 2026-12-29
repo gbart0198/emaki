@@ -28,11 +28,13 @@ pub enum Msg {
 }
 
 /// What the main loop does for it.
-pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, FullScreen, Quit }
+pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, Told, PickSaveDir, Name { path: str }, FullScreen, Quit }
 
-@derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model, Binds }
+@derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model, Binds, Saving }
 
-pub struct Launch { pub list: List = .Commands, pub query: str = "", pub sel: u64 = 0, pub top: u64 = 0, pub found: Vec<Entry> = [] }
+pub struct Launch { pub list: List = .Commands, pub query: str = "", pub sel: u64 = 0, pub top: u64 = 0, pub found: Vec<Entry> = [],
+    /// The words in the field are chosen as a whole: the next letter takes their place.
+    pub whole: bool = false }
 
 pub struct App {
     pub ed: Editor
@@ -66,6 +68,14 @@ pub struct App {
     /// For taking a picture of the board: no bar, no pointer, and a number on every block.
     pub still: bool = false
     pub later: Vec<Msg> = []
+    /// Where notes go by themselves, and the Documents folder, for saying where that is.
+    pub notes_dir: str = ""
+    pub docs: str = ""
+    /// Notes that were saved in other places, the last one first.
+    pub elsewhere: Vec<str> = []
+    /// The folders offered while a name is asked for, and the path that was found to be taken.
+    pub save_dirs: Vec<str> = []
+    pub taken: str = ""
     pub renew: Renewal = Renewal {}
     /// Whether it looks for new versions without being asked.
     pub updates: bool = true
@@ -280,7 +290,7 @@ pub fn App.list(mut a: App, list: List) {
     // The sound there is now is the one to start from.
     if list is .Sounds { a.launch.sel = a.sound }
 }
-pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), _ => [] }
+pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), .Saving => a.save_rows(), _ => [] }
     for e in mut a.launch.found { if e.cmd is .Update { let t = a.renew.title(); if t != e.title { e.title = t; e.hits = [] } } }
     let q = a.launch.query.trim().clone()
     let who = harnesses()[a.harness].0.clone()
@@ -292,7 +302,7 @@ pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands
         .Model => a.launch.found.push(Entry { cmd: .Modelled, title: if q.len() > 0 { "$who uses $q" } else { "$who uses the model it is set to" }, hint: "as provider/model" })
         .Asking => { if q.len() > 0 { a.launch.found.push(Entry { cmd: .AskAt, title: "Ask $who", hint: about }) } }
         // Words that are no command may be meant for the agent.
-        .Commands => { if q.contains(" ") { a.launch.found.push(Entry { cmd: .AskAt, title: "Ask $who: $q", hint: about }) } }
+        .Commands => { if typed_name(q) is .Some(n) { let all: Vec<Entry> = [Entry { cmd: .SaveTyped, title: "Save as $n.md" }]; for e in a.launch.found { all.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }; a.launch.found = all } else if q.contains(" ") { a.launch.found.push(Entry { cmd: .AskAt, title: "Ask $who: $q", hint: about }) } }
         _ => {}
     } }
 
@@ -340,7 +350,12 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Task => { a.ed.toggle_task(); a.follow(.None) }
         .Date => { let d = a.today.clone(); a.ed.type_text(d); a.follow(.None) }
         .CopyAll => { a.settle_open(); let t = a.whole_text(); a.out.push(.Copy(t)); a.say("Copied") }
-        .Save => { a.out.push(.Save); a.say("Saved") }
+        // The first time it is asked what to call it.
+        .Save => { if a.is_draft() && !(a.ed.is_empty() && !a.desk.board.used()) { a.ask_name(); return }; a.out.push(.Save); a.out.push(.Told) }
+        .SaveAs => { a.ask_name(); return }
+        .SaveTyped => { if typed_name(a.launch.query.trim().clone()) is .Some(n) { let into = if a.path.len() > 0 { folder_of(a.path) } else { a.notes_dir.clone() }; a.out.push(.Name { path: "$into/$n.md" }) } }
+        .SaveIn(i) => { a.open = true; a.save_row(i); return }
+        .SaveElsewhere => { a.open = true; let n = a.save_dirs.len(); a.save_row(n); return }
         .Delete => a.out.push(.Delete)
         .Folder => a.out.push(.Folder)
         .FullScreen => a.out.push(.FullScreen)
@@ -416,7 +431,7 @@ priv fn shortcut(k: Key, shift: bool) -> Option<Cmd> {
     if !k.ctrl { return .None }
     let c = k.ch
     if c == 'n' { .Some(.NewNote) } else if c == ' ' { .Some(.Board) } else if c == 'g' { .Some(.Tidy) } else if c == 'j' { .Some(.Ask) } else if c == 'p' && !shift { .Some(.OpenNote) } else if c == 'e' || c == '\\' { .Some(.Preview) }
-    else if c == '.' { .Some(.Focus) } else if c == 'm' { .Some(.Sound) } else if c == 's' { .Some(.Save) } else if c == 'q' { .Some(.Quit) }
+    else if c == '.' { .Some(.Focus) } else if c == 'm' { .Some(.Sound) } else if c == 's' { .Some(if shift { .SaveAs } else { .Save }) } else if c == 'q' { .Some(.Quit) }
     else if c == '=' || c == '+' { .Some(.Bigger) } else if c == '-' { .Some(.Smaller) } else if c == K_ENTER { .Some(.Task) } else { .None }
 }
 
@@ -546,8 +561,9 @@ pub const SHOWN: u64 = 9
 
 priv fn App.launch_key(mut a: App, k: Key) {
     let n = a.launch.found.len()
+    let naming = a.launch.list is .Saving
     if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) { a.open = false; return }
-    if k.ch == K_BS && a.launch.query.len() == 0 { a.open = false; return }
+    if k.ch == K_BS && a.launch.query.len() == 0 && !naming { a.open = false; return }
     if k.ch == K_ENTER {
         if a.launch.sel < n { let c = a.launch.found[a.launch.sel].cmd; if c is .Nothing { return }; a.open = false; a.run(c) }
         return
@@ -558,8 +574,12 @@ priv fn App.launch_key(mut a: App, k: Key) {
         a.launch.top = max(less(a.launch.sel + 1, SHOWN), min(a.launch.top, a.launch.sel))
         return
     }
-    let q = edited(a.launch.query, k)
+    let was = a.launch.whole
+    a.launch.whole = false
+    let q = edited(if was && edited(a.launch.query, k) != a.launch.query { "" } else { a.launch.query.clone() }, k)
     if q == a.launch.query { return }
+    // The folder that was chosen stays chosen while the name is written.
+    if naming { a.launch.query = q; return }
     if a.launch.list is .Notes && q == ">" { a.start_launch(true); return }
     a.launch.query = q
     a.launch.sel = 0
@@ -583,6 +603,7 @@ priv fn App.search_key(mut a: App, k: Key) {
 
 /// Text from the clipboard, wherever the caret is.
 pub fn App.paste(mut a: App, s: str) {
+    if a.open && a.launch.list is .Saving { a.launch.query = "${if a.launch.whole { "" } else { a.launch.query.clone() }}${s.replace("\r", "").replace("\n", " ").trim()}"; a.launch.whole = false; return }
     if a.open { a.launch.query = "${a.launch.query}${s.replace("\r", "").replace("\n", " ")}"; a.launch.sel = 0; a.launch.top = 0; a.refind(); return }
     if a.search is .Some(q) { let next = "$q${s.replace("\r", "").replace("\n", " ")}"; a.ed.query = next.clone(); a.search = .Some(next); a.ed.find_next(true); a.ed.settle(); return }
     if a.desk.shown && !a.desk.writing { let (x, y) = a.free_place(); a.new_text(x, y, CARD_W) }
@@ -623,6 +644,8 @@ pub fn App.launch_place(a: App) -> (f32, f32, f32) { let w = lo(580.0, a.w - 24.
 pub const FIELD_H: f32 = 56.0
 pub const ENTRY_H: f32 = 40.0
 
+/// Under the folders stands where the note goes.
+pub fn App.launch_foot(a: App) -> f32 { if a.launch.list is .Saving { 38.0 } else { 0.0 } }
 priv fn App.entry_at(a: App, x: f32, y: f32) -> Option<u64> {
     let (lx, ly, lw) = a.launch_place()
     let from = ly + FIELD_H + 6.0
@@ -659,7 +682,7 @@ pub fn App.update(mut a: App, move m: Msg) {
                 if button != 0 { return }
                 let (lx, ly, lw) = a.launch_place()
                 if a.entry_at(x, y) is .Some(i) { let c = a.launch.found[i].cmd; if !(c is .Nothing) { a.open = false; a.run(c) } }
-                else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() { a.open = false }
+                else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() + a.launch_foot() { a.open = false }
                 return
             }
             let offer = a.offer_at(x, y)

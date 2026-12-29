@@ -1,0 +1,81 @@
+namespace emaki
+
+fn named_in(dir: str) -> App { let a = App.new(); a.notes_dir = "C:/Users/me/OneDrive/Documents/Emaki"; a.docs = "C:/Users/me/OneDrive/Documents"; if dir.len() > 0 { a.path = dir.clone() }; a }
+fn asks(a: App) -> str { for o in a.out { if o is .Name { path } { return path.clone() } }; "" }
+
+test "what counts as a draft" {
+    assert draft_name("2026-12-29 1046.md")
+    assert draft_name("2026-12-29 1046 (12).md")
+    for n in ["2026-12-29.md", "2026-12-29 1046 notes.md", "2026-12-29 1046 ().md", "A level.md", "2026-12-29 1046.txt"] { assert !draft_name(n) }
+    assert named_in("").is_draft()
+    assert named_in("c:/users/me/onedrive/documents/emaki/2026-12-29 1046.md").is_draft()
+    assert !named_in("C:/elsewhere/2026-12-29 1046.md").is_draft()
+}
+
+test "names that Windows takes" {
+    assert file_name(" The last letter ") == "The last letter"
+    assert file_name("Act 1: who/what?") == "Act 1 who what"
+    assert file_name("level.MD") == "level"
+    assert file_name("ends...") == "ends"
+    assert file_name("con") == "Note con"
+    assert file_name("COM1.x") == "Note COM1.x"
+    assert file_name("../../x") == ".. .. x"
+    assert file_name("???") == ""
+    assert file_name("Über später") == "Über später"
+}
+
+test "the first save asks, with the title filled in" {
+    let a = named_in("")
+    play_keys(mut a, "# The last letter<cr><cr>Carry it.")
+    play_keys(mut a, "<c-s>")
+    assert a.open
+    assert a.launch.query == "The last letter"
+    assert a.launch.found[0].title == "Emaki"
+    assert a.launch.found[0].hint == "Documents"
+    assert a.save_line() == "Saves to Documents › Emaki › The last letter.md"
+    play_keys(mut a, "<cr>")
+    assert !a.open
+    assert asks(a) == "C:/Users/me/OneDrive/Documents/Emaki/The last letter.md"
+    // Nothing of that went into the note.
+    assert a.ed.text() == "# The last letter\n\nCarry it."
+}
+
+test "the title is chosen as a whole, and can be added to" {
+    let a = named_in("")
+    play_keys(mut a, "# One<c-s>Two")
+    assert a.launch.query == "Two"
+    play_keys(mut a, "<bs><bs><bs><bs>")
+    assert a.open
+    assert a.save_target() is .None
+    play_keys(mut a, "<cr>")
+    assert a.open
+    play_keys(mut a, "<esc>")
+    assert !a.open
+    assert asks(a) == ""
+}
+
+test "a named note saves without asking, and a taken name is refused" {
+    let a = named_in("D:/work/Level.md")
+    play_keys(mut a, "x<c-s>")
+    assert !a.open
+    a.update(.Key { k: Key { ch: 's', ctrl: true }, shift: true, alt: false })
+    assert a.launch.query == "Level"
+    assert a.launch.found[0].title == "work"
+    assert a.launch.found[1].title == "Emaki"
+    play_keys(mut a, "Other<down>")
+    a.taken = a.save_target() ?? ""
+    assert a.launch.query == "Other"
+    assert a.save_line().contains("already")
+    // What was true of one name is not of the next.
+    play_keys(mut a, "s")
+    assert !a.save_line().contains("already")
+    play_keys(mut a, "<esc><esc>:w New name<cr>")
+    assert asks(a) == "D:/work/New name.md"
+}
+
+test "lists say the name that was given" {
+    assert note_name("C:/n/2026-12-29 1046.md", "A walk") == "A walk"
+    assert note_name("C:/n/A walk.md", "A walk") == "A walk"
+    assert note_name("C:/n/Level one.md", "A walk") == "Level one · A walk"
+    assert note_name("C:/n/Level one.md", "") == "Level one"
+}

@@ -57,7 +57,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
 
     if cmd == "notes" && (std.sys.Env.var("EMAKI_BOUND") ?? "").len() > 0 { return sorry("you were asked about one board and can only work on that one; `emaki show` shows it") }
     if cmd == "notes" {
-        for n in emaki.read_notes(dir) {
+        for n in emaki.read_notes(dir, emaki.elsewhere(emaki.home())) {
             let here: str = ""
             for o in open { if emaki.same_file(o.path, n.path) { here = "  (open)" } }
             say("${n.title}  ${n.when}$here\n  ${n.path}")
@@ -79,7 +79,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         if want.ends_with(".md") && (std.sys.Fs.exists(want) ?? false) { path = want }
         else {
             let like: Vec<str> = []
-            for n in emaki.read_notes(dir) { if emaki.has_words(n.title, want) { like.push(n.path.clone()) } }
+            for n in emaki.read_notes(dir, emaki.elsewhere(emaki.home())) { if emaki.has_words(n.title, want) { like.push(n.path.clone()) } }
             if like.len() != 1 { return sorry(if like.len() == 0 { "no note is called \"$want\". `emaki notes` lists them" } else { "more than one note is called like \"$want\"; give its path. `emaki notes` lists them" }) }
             path = like[0].clone()
         }

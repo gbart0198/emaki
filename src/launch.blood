@@ -2,7 +2,9 @@
 namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
-    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled,  Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Snap, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled,  Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Snap, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    /// Save into the folder with this place in the list.
+    SaveIn(u64)
     /// Something shown that cannot be done from a list.
     Nothing
     /// A tool of the board, in the order of its bar.
@@ -65,9 +67,10 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Date, "Insert today's date", "", "date"),
         (.CopyAll, "Copy whole note", "", "copy"),
         (.Save, "Save now", "Ctrl S", "w write"),
+        (.SaveAs, "Save as…", "Ctrl Shift S", "sav saveas"),
         (.Update, "Look for updates", "", "upgrade update"),
         (.Updates, "Look for updates by itself, once a day", "", "updates"),
-        (.Folder, "Show notes folder", "", "folder"),
+        (.Folder, "Show the folder of this note", "", "folder"),
         (.Delete, "Move note to trash", "", "delete"),
         (.FullScreen, "Full screen", "F11", "full"),
         (.Quit, "Quit", "Ctrl Q", "q wq x q! quit"),

@@ -18,7 +18,8 @@ starting agents, outlines of letters), [`native/emaki_win.c`](native/emaki_win.c
 The installed Emaki looks for a new version once a day and offers it in the corner; **Update and restart** does the rest and opens your note again.
 `:update` looks at once, `:updates` turns the daily look off.
 
-Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing.
+Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing. The first Ctrl S asks for a name and a folder;
+until then a note is called after the day and the time.
 
 | Keys | |
 |---|---|
@@ -27,6 +28,7 @@ Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment a
 | Ctrl Space | the board: step back from the page and see it among other blocks |
 | Ctrl E | the rendered page beside the text |
 | Ctrl N, Ctrl S, Ctrl Q | new, save, quit |
+| Ctrl Shift S | save as: a copy under another name or in another folder (`:w some name` too) |
 | Ctrl M | typing sound on or off; `:sounds` chooses one and plays it as you walk the list |
 | Ctrl . | focus: only the paragraph you are in stays bright |
 | Ctrl Enter | tick a task |
@@ -117,7 +119,7 @@ the keys of that mode, or on a button of the board's bar for its key. The tools 
 blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
 sh release.sh                   # setup and zip in release/ (needs Inno Setup 6), signed when SIGN_CERT names a certificate
-git push origin v0.0.6          # a tag makes a release on GitHub; it says what is in notes/v0.0.6.md
+git push origin v0.0.7          # a tag makes a release on GitHub; it says what is in notes/v0.0.7.md
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
@@ -130,6 +132,7 @@ git push origin v0.0.6          # a tag makes a release on GitHub; it says what 
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
+| `src/saveas.blood` | names and places for notes |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |
