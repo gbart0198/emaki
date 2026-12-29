@@ -44,8 +44,6 @@ pub struct Desk {
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0
     pub space: bool = false
-    /// Moved the board by hand since the start: the hint about it gets shorter.
-    pub knows: bool = false
     /// How far snapping holds the moved blocks from where the hand is, and the lines that show it.
     priv pull_x: f32 = 0.0
     priv pull_y: f32 = 0.0
@@ -186,14 +184,16 @@ pub fn App.see_all(mut a: App) {
 /// Everything, also when something is chosen.
 pub fn App.see_everything(mut a: App) { let was = std.mem.replace(mut a.desk.picked, []); a.see_all(); a.desk.picked = was }
 
-/// Whether a part of the board is out of sight.
+/// Whether a part of the board is out of sight, or all of it well away from the middle.
 pub fn App.cut_off(a: App) -> bool {
+    let (x0, y0, x1, y1): (f32, f32, f32, f32) = (1000000.0, 1000000.0, -1000000.0, -1000000.0)
     for b in a.desk.board.blocks {
         if !a.there(b) { continue }
         let (x, y) = ((b.x - a.desk.x) * a.desk.zoom + a.w / 2.0, (b.y - a.desk.y) * a.desk.zoom + a.h / 2.0)
         if x < -6.0 || y < -6.0 || x + b.w * a.desk.zoom > a.w + 6.0 || y + a.high(b) * a.desk.zoom > a.h + 6.0 { return true }
+        x0 = lo(x0, x); y0 = lo(y0, y); x1 = hi(x1, x + b.w * a.desk.zoom); y1 = hi(y1, y + a.high(b) * a.desk.zoom)
     }
-    false
+    x1 > x0 && (((x0 + x1) / 2.0 - a.w / 2.0).abs() > a.w * 0.12 || ((y0 + y1) / 2.0 - a.h / 2.0).abs() > a.h * 0.12)
 }
 /// In a narrow window the bar would lie on the name of the mode, so that line moves up over it.
 pub fn App.foot_up(a: App) -> f32 { if a.desk.shown && a.bar_place().0 < 190.0 { BAR_H + 8.0 } else { 0.0 } }
@@ -201,7 +201,7 @@ pub fn App.foot_up(a: App) -> f32 { if a.desk.shown && a.bar_place().0 < 190.0 {
 pub const NUDGE_H: f32 = 30.0
 pub fn App.nudged(a: App) -> bool { a.desk.shown && !a.desk.writing && !a.open && !a.still && !a.toast_on && !a.offered() && a.hover < 2 && a.cut_off() }
 pub fn App.nudge_place(a: App) -> (f32, f32, f32) {
-    let w: f32 = if a.desk.knows { 96.0 } else { 252.0 }
+    let w: f32 = 126.0
     let (bx, by, cell) = a.bar_place()
     let right = bx + cell * BAR_CELLS.to_f32() + 12.0
     if right + w + 90.0 < a.w { (right + 14.0, by + (BAR_H - NUDGE_H) / 2.0, w) } else { ((a.w - w) / 2.0, by - NUDGE_H - 10.0 - (if a.foot_up() > 0.0 { 22.0 } else { 0.0 }), w) }
@@ -511,7 +511,6 @@ pub fn App.desk_move(mut a: App, x: f32, y: f32, free: bool) {
     match a.desk.act {
         .None => {}
         .Pan { x: fx, y: fy } => {
-            a.desk.knows = true
             a.desk.x -= (x - fx) / a.desk.zoom
             a.desk.y -= (y - fy) / a.desk.zoom
             a.desk.act = .Pan { x, y }

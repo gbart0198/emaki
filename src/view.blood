@@ -466,7 +466,7 @@ priv fn draw_offer(mut v: ui.View<Msg>, a: App, c: Inks) {
     }
 }
 
-/// Quietly, when a part of the board is out of sight: how to get there.
+/// Quietly, when the board is not in the middle: the key that brings it there.
 priv fn draw_nudge(mut v: ui.View<Msg>, a: App, c: Inks) {
     let on = v.spring("nudge", if a.nudged() && a.desk.act is .None { 1.0 } else { 0.0 }, motion.SETTLE)
     if on < 0.01 { return }
@@ -474,13 +474,7 @@ priv fn draw_nudge(mut v: ui.View<Msg>, a: App, c: Inks) {
     let light = c.bg.r > 0.5
     let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.02 })
     at(mut v, "nudge", ui.Rect.new(x, y, w, NUDGE_H), ui.Style { bg: .Some(face), radius: NUDGE_H / 2.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.07)), opacity: 0.92 * ui.clamp01(on), group_opacity: true }) { mut v =>
-        let at = 10.0f32
-        if !a.desk.knows {
-            at += caps(mut v, "Space", at, 4.0, c, 0.9, true) + 6.0
-            ink(mut v, "and drag to move", at, 6.0, 12.0, ui.FACE_REGULAR, c.muted)
-            at = w - 86.0
-        }
-        at += caps(mut v, "0", at, 4.0, c, 0.9, true) + 6.0
-        ink(mut v, "see all", at, 6.0, 12.0, ui.FACE_REGULAR, c.muted)
+        let k = caps(mut v, "0", 5.0, 4.0, c, 0.9, true)
+        ink(mut v, "Center view", 5.0 + k + 10.0, 6.0, 12.5, ui.FACE_REGULAR, c.muted)
     }
 }
