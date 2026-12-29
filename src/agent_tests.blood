@@ -1,0 +1,151 @@
+namespace emaki
+
+fn text_block(x: f32, y: f32, text: str) -> Block { Block { id: 0, what: .Text, x, y, w: 300.0, h: 100.0, base: 300.0, text: text.clone() } }
+fn level() -> Board {
+    let b = Board.of("# The sunken bell\n\nFive rooms.")
+    b.blocks[0].h = 120.0
+    let gate = b.add(text_block(0.0, 300.0, "# Gate\nThe way in."))
+    let hall = b.add(text_block(400.0, 300.0, "# Hall\nWater to the knee."))
+    let crypt = b.add(text_block(800.0, 300.0, "# Crypt"))
+    let _ = b.connect(gate, hall, "door", "")
+    let _ = crypt
+    b
+}
+fn op(act: str, id: str, to: str, text: str) -> Op { Op { act: act.clone(), id: id.clone(), to: to.clone(), text: text.clone() } }
+fn did(mut b: Board, ops: Vec<Op>) -> str { match b.act(Call { who: "Test", ops: ops.clone() }, 0) { .Ok(s) => std.text.join(s, "; "), .Err(e) => "no: $e" } }
+
+test "the board in words" {
+    let b = level()
+    b.blocks[2].ink.push(Stroke { pts: [(150.0, 10.0), (290.0, 50.0), (150.0, 95.0), (10.0, 50.0), (145.0, 12.0)], color: 1, wide: false })
+    b.blocks[1].ink.push(Stroke { pts: [(20.0, 30.0), (90.0, 30.0)], color: 2, wide: true, over: "way in" })
+    let s = outline(b, "The sunken bell", "x.files", [3])
+    assert s.contains("- b2 \"Gate\", b3 \"Hall\", b4 \"Crypt\"")
+    assert s.contains("- a5: b2 \"Gate\" -> b3 \"Hall\": \"door\"")
+    assert s.contains("The person has selected: b3 \"Hall\"")
+    assert s.contains("red ring")
+    assert s.contains("highlighted in amber: \"way in\"")
+    assert s.contains("> Water to the knee.")
+    b.scale = "2 m"
+    // 400 points are 8 1/3 steps of two metres.
+    assert outline(b, "", "", []).contains("at 16.7,12.5, 12.5 wide")
+}
+
+test "drawn arrows are read as arrows" {
+    let b = level()
+    let _ = b.add(Block { id: 0, what: .Ink, x: 0.0, y: 0.0, w: 1.0, h: 1.0, base: 1.0, ink: [
+        Stroke { pts: [(290.0, 390.0), (500.0, 460.0), (800.0, 395.0)], color: 1, wide: false }
+        Stroke { pts: [(785.0, 385.0), (803.0, 394.0), (790.0, 410.0)], color: 1, wide: false }
+    ] })
+    let w = ink_words(b)
+    assert w.len() == 1
+    assert w[0].1 == "red drawn arrow from b2 \"Gate\" to b4 \"Crypt\""
+}
+
+test "steps of an agent" {
+    let b = level()
+    assert did(mut b, [Op { act: "add", text: "# Cellar", near: "hall", place: "below", called: "c" }, op("connect", "Hall", "c", "trapdoor")]) == "added b6; a7: b3 -> b6"
+    let c = b.blocks[b.at(6) ?? 0].clone()
+    assert c.y > 400.0 && c.x == 400.0
+    assert c.by == "Test"
+    // In the way of something, it goes as near as there is room.
+    assert did(mut b, [Op { act: "add", text: "a", near: "b2", place: "right" }]) == "added b8"
+    let d = b.blocks[b.at(8) ?? 0].clone()
+    for k in b.blocks { if k.id != 8 { assert !k.area().meets(d.area()) } }
+    assert did(mut b, [Op { act: "edit", id: "b2", old: "way in", text: "way out" }]) == "wrote b2"
+    assert b.blocks[1].text == "# Gate\nThe way out."
+    assert did(mut b, [op("name", "b4", "", "the end")]) == "b4 is now called \"the end\""
+    assert did(mut b, [op("remove", "the end", "", "")]) == "removed b4"
+}
+
+test "all steps or none, and says why" {
+    let b = level()
+    let n = b.blocks.len()
+    let e = did(mut b, [op("add", "", "", "x"), op("connect", "Gate", "Tower", "")])
+    assert e.starts_with("no: step 2 (connect): no single block is \"Tower\"")
+    assert b.blocks.len() == n
+    assert did(mut b, [op("remove", "b1", "", "")]).starts_with("no: b1 is the note itself")
+    assert did(mut b, [Op { act: "edit", id: "b2", old: "nowhere", text: "x" }]).starts_with("no: b2 does not contain")
+    // Numbers of what is gone are not used again.
+    assert did(mut b, [op("remove", "b4", "", "")]) == "removed b4"
+    assert did(mut b, [op("add", "", "", "new")]) == "added b6"
+}
+
+test "one step back undoes an agent, and taking up a block makes it one's own" {
+    let a = App.new()
+    a.show("", "# Bell", .None)
+    play_keys(mut a, "<c- >")
+    let one = Call { who: "Pi", ops: [Op { act: "add", text: "one", called: "x" }, Op { act: "add", text: "two", near: "x", place: "below" }, Op { act: "connect", id: "x", to: "Bell" }] }
+    assert a.agent(one, 1000).is_ok()
+    assert a.agent(Call { who: "Pi", ops: [Op { act: "add", text: "three" }] }, 5000).is_ok()
+    assert a.desk.board.blocks.len() == 4
+    assert a.desk.board.arrows.len() == 1
+    assert a.desk.fresh.len() == 4
+    play_keys(mut a, "u")
+    assert a.desk.board.blocks.len() == 1
+    assert a.desk.board.arrows.len() == 0
+    play_keys(mut a, "<c-r>")
+    assert a.desk.board.blocks.len() == 4
+    let id = a.desk.board.blocks[1].id
+    a.start_writing(id)
+    assert a.desk.board.blocks[1].by == ""
+    // Nobody writes into the words somebody is writing.
+    let e = a.agent(Call { who: "Pi", ops: [Op { act: "write", id: "b$id", text: "mine" }] }, 9000)
+    assert e is .Err(_)
+}
+
+test "an agent changing the page can be undone there" {
+    let a = App.new()
+    a.show("", "one two", .None)
+    assert a.agent(Call { who: "Pi", ops: [Op { act: "edit", id: "b1", old: "two", text: "three" }] }, 1).is_ok()
+    assert a.ed.text() == "one three"
+    play_keys(mut a, "u")
+    assert a.ed.text() == "one two"
+}
+
+test "arrows by hand" {
+    let a = App.new()
+    a.show("", "", .Some(SavedBoard { shown: true, x: 0, y: 0, zoom: 1000, blocks: [
+        SavedBlock { kind: "text", x: -4000, y: 0, w: 2000, h: 1000, base: 2000, text: "left" }
+        SavedBlock { kind: "text", x: 1000, y: 0, w: 2000, h: 1000, base: 2000, text: "right" }
+    ] }))
+    let (cx, cy) = (a.w / 2.0, a.h / 2.0)
+    play_keys(mut a, "6")
+    a.update(.Down { x: cx - 300.0, y: cy + 30.0, clicks: 1 })
+    a.update(.Move { x: cx + 150.0, y: cy + 30.0 })
+    a.update(.Lift)
+    assert a.desk.board.arrows.len() == 1
+    let r = a.desk.board.arrows[0].clone()
+    assert a.desk.picked[0] == r.id
+    // Its name is asked for, and x takes it away.
+    play_keys(mut a, "<cr>leads to<cr>")
+    assert a.desk.board.arrows[0].label == "leads to"
+    let back = board_from(SavedBoard { shown: true, x: 0, y: 0, zoom: 1000, blocks: a.desk.board.saved(), arrows: a.desk.board.saved_arrows() }, "")
+    assert back.arrows.len() == 1
+    assert back.arrows[0].from == r.from
+    play_keys(mut a, "x")
+    assert a.desk.board.arrows.len() == 0
+    assert a.desk.board.blocks.len() == 3
+    // From a block to nowhere makes a new block there.
+    play_keys(mut a, "u6")
+    a.update(.Down { x: cx - 300.0, y: cy + 30.0, clicks: 1 })
+    a.update(.Move { x: cx - 200.0, y: cy + 250.0 })
+    a.update(.Lift)
+    play_keys(mut a, "below<esc><esc>")
+    assert a.desk.board.arrows.len() == 2
+}
+
+test "boards from before arrows still open" {
+    let old = "{\"shown\":true,\"x\":0,\"y\":0,\"zoom\":1000,\"blocks\":[{\"kind\":\"note\",\"x\":0,\"y\":0,\"w\":5600,\"h\":0,\"base\":5600,\"text\":\"\",\"file\":\"\",\"ink\":[]},{\"kind\":\"ink\",\"x\":0,\"y\":0,\"w\":100,\"h\":100,\"base\":100,\"text\":\"\",\"file\":\"\",\"ink\":[{\"color\":1,\"wide\":false,\"points\":[0,0,50,50]}]}]}"
+    let s = (try std.json.decode<SavedBoard>(old)).ok()
+    assert s.is_some()
+    if s is .Some(b) { let n = board_from(b, "x"); assert n.blocks.len() == 2; assert n.blocks[1].id == 2; assert n.next == 3 }
+}
+
+test "words said to the launcher go to the agent" {
+    let a = App.new()
+    a.show("", "# Bell", .None)
+    play_keys(mut a, ":which rooms cannot be reached<cr>")
+    let asked = ""
+    for o in a.out { if o is .Ask { words, .. } { asked = words.clone() } }
+    assert asked == "which rooms cannot be reached"
+}

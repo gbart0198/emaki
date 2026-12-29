@@ -93,8 +93,9 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
             let x = a.w - g.page_w * part
             at(mut v, "page", ui.Rect.new(x, 0.0, g.page_w, a.h), ui.Style { clip_children: true, bg: .Some(c.panel.with_alpha(1.0)), opacity: 1.0 }) { mut v => draw_page(mut v, a, g, c, page_scroll, part) }
         }
-        at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT, a.w, FOOT), ui.Style {}) { mut v => draw_foot(mut v, a, g, c, toast) }
-        if away > 0.004 { draw_bar(mut v, a, c, away) }
+        at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT, a.w, FOOT), ui.Style {}) { mut v => if !a.still { draw_foot(mut v, a, g, c, toast) } }
+        if away > 0.004 && !a.still { draw_bar(mut v, a, c, away) }
+        draw_agent(mut v, a, c)
         if open > 0.004 { draw_launch(mut v, a, c, open) }
         draw_film(mut v, a, c)
     }
@@ -302,10 +303,10 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
         if l.list is .Commands { ink(mut v, lead, 22.0, 17.0, 16.0, MONO, c.accent) }
         let tx: f32 = if l.list is .Commands { 42.0 } else { 22.0 }
         let qw = v.measure_text(l.query, big)
-        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
+        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else if l.list is .Naming { "What is it called?" } else if l.list is .Scaling { "1 m, 2 tiles, 10 s…" } else if l.list is .Asking { "What should ${harnesses()[a.harness].0} do?" } else if l.list is .Harness { "Who should answer?" } else if l.list is .Model { "Which model?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
         else { ink(mut v, l.query, tx, 16.0, 17.0, ui.FACE_REGULAR, c.text) }
         block(mut v, tx + qw + 1.0, 17.0, 2.0, 22.0, c.accent.with_alpha(if a.lit { 1.0 } else { 0.0 }), 1.0)
-        if l.found.len() == 0 { ink(mut v, if l.list is .Commands { "No command like that" } else { "Nothing like that" }, 22.0, FIELD_H + 16.0, 14.5, ui.FACE_REGULAR, c.muted) }
+        if l.found.len() == 0 { ink(mut v, if l.list is .Commands { "No command like that" } else if l.list is .Asking { "It sees this board and what you chose on it" } else { "Nothing like that" }, 22.0, FIELD_H + 16.0, 14.5, ui.FACE_REGULAR, c.muted) }
         let first = less(top.to_u64(), 0)
         for i in first..min(l.found.len(), first + SHOWN + 1) {
             let e = l.found[i]

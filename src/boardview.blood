@@ -83,16 +83,32 @@ pub fn draw_board(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, away: f32, scr
     let seen = ui.clamp01(away * 2.6)
     v.stack("board", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: seen, clip_children: true }) }) { mut v =>
         dots(mut v, a, c, mx, my, zoom)
+        // Where every block is now, on its way or at rest; the arrows hold on to that.
+        let spots: Vec<(u64, Area)> = []
         for b in d.board.blocks {
             if !a.there(b) { continue }
+            let held = d.act is .Move { .. } | .Resize { .. } | .Draw { .. } && a.is_picked(b.id) || b.what is .Ink
+            let token = if held { motion.INSTANT } else { motion.MORPH }
+            let x = if b.what is .Ink { b.x } else { v.spring("x${b.id}", b.x, token) }
+            let y = if b.what is .Ink { b.y } else { v.spring("y${b.id}", b.y, token) }
+            spots.push((b.id, Area { x0: x, y0: y, x1: x + b.w, y1: y + a.high(b) }))
+        }
+        draw_arrows(mut v, a, c, spots, mx, my, zoom)
+        for b in d.board.blocks {
+            if !a.there(b) { continue }
+            // New work of an agent rises into its place.
+            let come = v.spring("in${b.id}", if d.fresh.contains(b.id) { 0.0 } else { 1.0 }, motion.REFLOW)
+            if come < 0.004 { continue }
             let held = d.act is .Move { .. } | .Resize { .. } | .Draw { .. } && a.is_picked(b.id) || b.what is .Ink
             let token = if held { motion.INSTANT } else { motion.MORPH }
             let bx = if b.what is .Ink { b.x } else { v.spring("x${b.id}", b.x, token) }
             let by = if b.what is .Ink { b.y } else { v.spring("y${b.id}", b.y, token) }
             let lift = v.spring("up${b.id}", if d.act is .Move { far: true, .. } && a.is_picked(b.id) { 1.0 } else { 0.0 }, motion.SNAP)
             let r = ui.Rect.new((bx - mx) * zoom + a.w / 2.0, (by - my) * zoom + a.h / 2.0, b.w * zoom, a.high(b) * zoom)
+            r = ui.Rect.new(r.x, r.y + (1.0 - come) * 26.0, r.w, r.h)
             if r.x > a.w || r.y > a.h || r.x + r.w < 0.0 || r.y + r.h < 0.0 { continue }
-            draw_block(mut v, a, b, r, c, zoom, lift, caret)
+            draw_block(mut v, a, b, r, c, zoom, lift, caret, come)
+            draw_tag(mut v, a, b, r, c, come)
         }
         if d.act is .Around { x, y } {
             let p = a.to_board(d.mouse_x, d.mouse_y)
@@ -104,7 +120,7 @@ pub fn draw_board(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, away: f32, scr
         if !any {
             at(mut v, "hint", ui.Rect.new(0.0, a.h * 0.42, a.w, 60.0), ui.Style {}) { mut v =>
                 let f = ui.Font.sized(16.0, SERIF_ITALIC)
-                for line in [(0u64, "Double-click to write. Drop a picture anywhere."), (1, "3 is the marker, 4 the highlighter.")] {
+                for line in [(0u64, "Double-click to write. Drop a picture anywhere."), (1, "3 is the marker, 4 the highlighter, 6 an arrow. Ctrl J asks an agent.")] {
                     let w = v.measure_text(line.1, f)
                     ink(mut v, line.1, (a.w - w) / 2.0, line.0.to_f32() * 26.0, 16.0, SERIF_ITALIC, c.muted)
                 }
@@ -128,7 +144,112 @@ priv fn dots(mut v: ui.View<Msg>, a: App, c: Inks, mx: f32, my: f32, zoom: f32) 
     }
 }
 
-priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z: f32, lift: f32, caret: Caret) {
+/// The arrows between blocks. One an agent draws grows from its beginning to its end.
+priv fn draw_arrows(mut v: ui.View<Msg>, a: App, c: Inks, spots: Vec<(u64, Area)>, mx: f32, my: f32, zoom: f32) {
+    let d = a.desk
+    let find = [p for p in spots]
+    v.stack("arrows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let k = hi(lo(zoom, 1.4), 0.45)
+        let labels: Vec<(str, f32, f32, f32, bool, bool)> = []
+        for r in d.board.arrows {
+            let (f, t): (Option<Area>, Option<Area>) = (.None, .None)
+            for p in find { if p.0 == r.from { f = .Some(p.1) }; if p.0 == r.to { t = .Some(p.1) } }
+            let (Some(fa), Some(ta)) = (f, t) else { continue }
+            let grown = v.spring("arrow${r.id}", if d.fresh.contains(r.id) { 0.0 } else { 1.0 }, motion.DRIFT)
+            if grown < 0.01 { continue }
+            let picked = a.is_picked(r.id)
+            let all: Vec<(f32, f32)> = [((p.0 - mx) * zoom + a.w / 2.0, (p.1 - my) * zoom + a.h / 2.0) for p in arrow_path(fa, ta, r.from < r.to)]
+            let n = max(2, (all.len().to_f32() * grown + 0.5).to_u64())
+            let line = all.slice(0, min(n, all.len()))
+            arrow_line(mut v, line, k, if picked { c.accent } else { c.muted }, if picked { 3.2 } else { 2.2 })
+            let words = if a.still { "a${r.id} ${r.label}".trim().clone() } else { r.label.clone() }
+            if words.len() > 0 {
+                // Above a level arrow, beside an upright one.
+                let (m, e) = (all[all.len() / 2], all[all.len() / 2 + 1])
+                let level = (e.0 - m.0).abs() >= (e.1 - m.1).abs()
+                labels.push((words, m.0, m.1, ui.clamp01(grown * 2.0 - 1.0), picked || a.still, level))
+            }
+        }
+        if d.act is .Join { from } {
+            for p in find {
+                if p.0 != from { continue }
+                let q = a.to_board(d.mouse_x, d.mouse_y)
+                let over: Option<Area> = if a.block_at(q.0, q.1, false) is .Some(id) && id != from { a.area(id) } else { .None }
+                let to = over ?? Area { x0: q.0 - 1.0, y0: q.1 - 1.0, x1: q.0 + 1.0, y1: q.1 + 1.0 }
+                let line: Vec<(f32, f32)> = [((s.0 - mx) * zoom + a.w / 2.0, (s.1 - my) * zoom + a.h / 2.0) for s in arrow_path(p.1, to, true)]
+                arrow_line(mut v, line, k, c.accent, 2.6)
+            }
+        }
+        v.spacer("s", .Fill, .Fill)
+        for i in 0..labels.len() {
+            let l = labels[i].clone()
+            let size = 13.5 * k
+            let w = v.measure_text(l.0, ui.Font.sized(size, SERIF_ITALIC)) + 14.0 * k
+            at(mut v, "label$i", ui.Rect.new(if l.5 { l.1 - w / 2.0 } else { l.1 + 7.0 * k }, if l.5 { l.2 - 26.0 * k } else { l.2 - 11.0 * k }, w, 22.0 * k), ui.Style { bg: .Some(c.bg.with_alpha(0.75)), radius: 11.0 * k, opacity: l.3 }) { mut v => ink(mut v, l.0, 7.0 * k, 1.5 * k, size, SERIF_ITALIC, if l.4 { c.accent } else { c.text }) }
+        }
+    }
+}
+priv fn arrow_line(mut v: ui.View<Msg>, line: Vec<(f32, f32)>, k: f32, col: ui.Color, thick: f32) {
+    if line.len() < 2 { return }
+    v.tris(ink_mesh(line, 0.0, 0.0, 1.0, thick * k, col, true).view_of())
+    // The head looks the way the line ends.
+    let e = line[line.len() - 1]
+    let p = line[less(line.len(), 3)]
+    let (dx, dy) = (e.0 - p.0, e.1 - p.1)
+    let len = hi(std.f32.sqrt(dx * dx + dy * dy), 0.01)
+    let (ux, uy, s) = (dx / len, dy / len, 10.0 * k)
+    let head: Vec<(f32, f32)> = [(e.0 - ux * s - uy * s * 0.62, e.1 - uy * s + ux * s * 0.62), e, (e.0 - ux * s + uy * s * 0.62, e.1 - uy * s - ux * s * 0.62)]
+    v.tris(ink_mesh([head[0], head[1]], 0.0, 0.0, 1.0, thick * k, col, true).view_of())
+    v.tris(ink_mesh([head[2], head[1]], 0.0, 0.0, 1.0, thick * k, col, true).view_of())
+}
+
+/// Above a block: whose work it is, or what it is called. In a picture for agents, its number.
+priv fn draw_tag(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, come: f32) {
+    let named = b.name.len() > 0 && !(b.what is .Text && title_of(split_lines(b.text)) == b.name)
+    let words: str = if a.still { "b${b.id}${if named { " ${b.name}" } else { "" }}" } else if b.by.len() > 0 { if named { "${b.name} · ${b.by}" } else { b.by.clone() } } else if named { b.name.clone() } else { "" }
+    if words.len() == 0 || (r.w < 70.0 && !a.still) { return }
+    let size: f32 = if a.still { 15.0 } else { 12.0 }
+    let face = if a.still { MONO_BOLD } else { ui.FACE_REGULAR }
+    let w = v.measure_text(words, ui.Font.sized(size, face))
+    if a.still {
+        at(mut v, "tag${b.id}", ui.Rect.new(r.x + 6.0, r.y + 6.0, w + 12.0, 23.0), ui.Style { bg: .Some(c.accent), radius: 5.0 }) { mut v => ink(mut v, words, 6.0, 1.5, size, face, c.bg) }
+    } else {
+        at(mut v, "tag${b.id}", ui.Rect.new(r.x + 4.0, r.y - 20.0, w + 4.0, 18.0), ui.Style { opacity: ui.clamp01(come * 2.0 - 1.0) }) { mut v => ink(mut v, words, 0.0, 0.0, size, face, if b.by.len() > 0 { c.accent } else { c.muted }) }
+    }
+}
+
+/// An agent at work, and what it answered, in the corner.
+pub fn draw_agent(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let g = a.agent
+    let on = v.spring("agent-on", if g.on { 1.0 } else { 0.0 }, motion.SETTLE)
+    let said = v.spring("agent-said", if g.said_on { 1.0 } else { 0.0 }, motion.MORPH)
+    let glow = v.spring("agent-glow", if g.on && g.time % 2 == 0 { 1.0 } else { 0.25 }, motion.DRIFT)
+    let light = c.bg.r > 0.5
+    let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
+    if on > 0.01 {
+        let words = "${g.who} is working"
+        let f = ui.Font.sized(13.0, ui.FACE_REGULAR)
+        let w = v.measure_text(words, f) + 46.0
+        at(mut v, "working", ui.Rect.new(a.w - w - 20.0, 18.0 - (1.0 - on) * 10.0, w, 32.0), ui.Style { bg: .Some(face), radius: 16.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.08)), opacity: ui.clamp01(on), shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.2 }) { mut v =>
+            block(mut v, 13.0, 11.5, 9.0, 9.0, c.accent.with_alpha(glow), 4.5)
+            ink(mut v, words, 32.0, 6.5, 13.0, ui.FACE_REGULAR, c.text)
+        }
+    }
+    if said > 0.01 {
+        let h = a.card_high()
+        let w = CARD + 40.0
+        at(mut v, "answer", ui.Rect.new(a.w - w - 20.0, 18.0 - (1.0 - said) * 14.0, w, h), ui.Style { bg: .Some(face), radius: 14.0, clip_children: true, border_w: 1.0, border: .Some(c.text.with_alpha(0.09)), opacity: ui.clamp01(said), group_opacity: true, shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: if light { 0.14 } else { 0.36 } }) { mut v =>
+            ink(mut v, g.who, 20.0, 13.0, 12.5, ui.FACE_REGULAR, c.accent)
+            set_words(mut v, g.page, c, 20.0, 40.0, 1.0, h - 38.0, 1.0, face)
+            // Its last line stays free for how to put it away.
+            v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                v.stack("hint", ui.Box { w: .Fill, h: .Fixed(32.0), style: v.style(ui.Style { bg: .Some(face) }) }) { mut v => ink(mut v, "Esc closes · :keep puts it on the board", 20.0, 5.0, 11.5, ui.FACE_REGULAR, c.faint) }
+            }
+        }
+    }
+}
+
+priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z: f32, lift: f32, caret: Caret, come: f32) {
     let picked = a.is_picked(b.id) && a.desk.shown
     let writing = a.desk.writing && a.desk.open == b.id
     let round: f32 = lo(12.0 * z, 14.0)
@@ -140,8 +261,9 @@ priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z
         shadow_blur: if b.what is .Ink { 0.0 } else { (14.0 + 26.0 * lift) * hi(z, 0.4) }
         shadow_dy: (4.0 + 12.0 * lift) * hi(z, 0.4)
         shadow_alpha: if b.what is .Ink { 0.0 } else { (if light { 0.10 } else { 0.24 }) + 0.12 * lift }
-        scale: 1.0 + 0.012 * lift
-        fade_enter: true
+        scale: (1.0 + 0.012 * lift) * (0.96 + 0.04 * come)
+        opacity: ui.clamp01(come * 1.3), group_opacity: come < 0.99
+        border_w: if b.by.len() > 0 && !(b.what is .Ink) { 1.0 } else { 0.0 }, border: .Some(c.accent.with_alpha(0.4))
     }
     at(mut v, "b${b.id}", r, st) { mut v =>
         if b.what is .Text {
@@ -177,7 +299,7 @@ pub fn draw_bar(mut v: ui.View<Msg>, a: App, c: Inks, away: f32) {
     let d = a.desk
     let light = c.bg.r > 0.5
     let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
-    let tool: u64 = match d.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4 }
+    let tool: u64 = match d.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5 }
     let mark = v.spring("tool", tool.to_f32(), motion.POP)
     let color = if d.tool is .Highlighter { d.light } else { d.color }
     let dot = v.spring("color", color.to_f32(), motion.POP)
@@ -191,17 +313,17 @@ pub fn draw_bar(mut v: ui.View<Msg>, a: App, c: Inks, away: f32) {
     let st = ui.Style { bg: .Some(face), radius: BAR_H / 2.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.08)), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: if light { 0.14 } else { 0.36 }, opacity: ui.clamp01(away * 1.4) }
     at(mut v, "bar", ui.Rect.new(x, y + (1.0 - away) * 36.0, cell * BAR_CELLS.to_f32() + 12.0, BAR_H), st) { mut v =>
         block(mut v, 6.0 + mark * cell + (cell - 36.0) / 2.0, 6.0, 36.0, 36.0, c.accent.with_alpha(0.22), 18.0)
-        // Pointer, letters, marker, highlighter, eraser, picture, as Windows draws them.
-        let icons = ["\u{E8B0}", "\u{E8D2}", "\u{E70F}", "\u{E7E6}", "\u{E75C}", "\u{EB9F}"]
-        for i in 0..6u64 {
+        // Pointer, letters, marker, highlighter, eraser, arrow, picture, as Windows draws them.
+        let icons = ["\u{E8B0}", "\u{E8D2}", "\u{E70F}", "\u{E7E6}", "\u{E75C}", "\u{E72A}", "\u{EB9F}"]
+        for i in 0..7u64 {
             let col = if i == tool { c.text } else { c.muted }
             ink(mut v, icons[i], 6.0 + (i.to_f32() + 0.5) * cell - 9.0, 13.5, 18.0, ICONS, col)
         }
-        block(mut v, 6.0 + cell * 6.0 - 0.5, 14.0, 1.0, 20.0, c.text.with_alpha(0.12), 0.0)
+        block(mut v, 6.0 + cell * 7.0 - 0.5, 14.0, 1.0, 20.0, c.text.with_alpha(0.12), 0.0)
         for i in 0..COLORS {
-            let mx = 6.0 + (i.to_f32() + 6.5) * cell
+            let mx = 6.0 + (i.to_f32() + 7.5) * cell
             let r = 7.0
-            if i == color { block(mut v, 6.0 + (dot + 6.5) * cell - 12.0, 12.0, 24.0, 24.0, c.text.with_alpha(0.16 * inky), 12.0) }
+            if i == color { block(mut v, 6.0 + (dot + 7.5) * cell - 12.0, 12.0, 24.0, 24.0, c.text.with_alpha(0.16 * inky), 12.0) }
             block(mut v, mx - r, 24.0 - r, r * 2.0, r * 2.0, pen(c, i).with_alpha(if d.tool is .Highlighter { 0.6 } else { 0.55 + 0.45 * inky }), r)
         }
     }

@@ -211,6 +211,16 @@ pub fn Editor.type_text(mut e: Editor, s: str) {
     e.settle()
 }
 
+/// The whole text changes from outside. It can be undone, and the cursor stays on its line.
+pub fn Editor.replace_text(mut e: Editor, s: str) {
+    e.marked = false
+    e.touch()
+    e.lines = split_lines(s)
+    e.marked = false
+    if e.mode is .Visual | .VisualLine { e.mode = .Normal }
+    e.settle()
+}
+
 /// Something copied elsewhere becomes what `p` puts down.
 pub fn Editor.take_clip(mut e: Editor, s: str) {
     if s.len() == 0 { return }

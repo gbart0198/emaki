@@ -1,13 +1,13 @@
 /// The teaser: a script of typing and pointing, played in real time without a window, with every frame handed to an encoder.
 namespace emaki
 
-pub enum Beat { Key(str), Release, Point { x: f32, y: f32 }, Down(u32), Up, Say(str), Hold(str), Title(str) }
+pub enum Beat { Key(str), Release, Point { x: f32, y: f32 }, Down(u32), Up, Say(str), Hold(str), Title(str), Await }
 /// What only the film shows: a pointer, a picture held by it, and a line of words.
 pub struct Film { pub on: bool = false, pub x: f32 = -50.0, pub y: f32 = -50.0, pub pressed: bool = false, pub held: str = "", pub say: str = "", pub say_on: bool = false, pub title: str = "", pub title_on: bool = false }
 
 priv fn pair(s: str) -> (f32, f32) { let p = s.split(","); if p.len() < 2 { (0.0, 0.0) } else { ((std.num.parse_i64(p[0]) ?? 0).to_f32(), (std.num.parse_i64(p[1]) ?? 0).to_f32()) } }
 
-/// One line each: wait MS, type TEXT, keys KEYS, move MS X,Y, path MS X,Y X,Y…, down, double, up, say TEXT, hold NAME, title TEXT.
+/// One line each: wait MS, type TEXT, keys KEYS, move MS X,Y, path MS X,Y X,Y…, down, double, up, say TEXT, hold NAME, title TEXT, await (until the agent has answered).
 pub fn read_film(script: str) -> Vec<(u64, Beat)> {
     let out: Vec<(u64, Beat)> = []
     let t: u64 = 0
@@ -32,6 +32,7 @@ pub fn read_film(script: str) -> Vec<(u64, Beat)> {
         else if word == "up" { t += 30; out.push((t, .Up)); t += 60 }
         else if word == "say" { out.push((t, .Say(rest))) }
         else if word == "title" { out.push((t, .Title(rest))) }
+        else if word == "await" { out.push((t, .Await)) }
         else if word == "hold" { out.push((t, .Hold(rest))) }
         else if word == "move" || word == "path" {
             let parts = rest.split(" ")
@@ -74,6 +75,7 @@ pub fn App.play(mut a: App, b: Beat) {
         .Say(s) => { if s.len() > 0 { a.film.say = s.clone(); a.film.say_on = true } else { a.film.say_on = false } }
         .Title(s) => { if s.len() > 0 { a.film.title = s.clone(); a.film.title_on = true } else { a.film.title_on = false } }
         .Hold(s) => a.film.held = s.clone()
+        .Await => {}
     }
 }
 

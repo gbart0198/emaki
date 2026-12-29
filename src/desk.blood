@@ -1,7 +1,7 @@
 /// Working on the board: tools, selecting, moving, drawing, looking around. The board itself is in board.blood.
 namespace emaki
 
-@derive(Copy, Eq) pub enum Tool { Pick, Write, Marker, Highlighter, Eraser }
+@derive(Copy, Eq) pub enum Tool { Pick, Write, Marker, Highlighter, Eraser, Connect }
 
 /// What the pointer is doing while its button is down. Places are in the window unless they say board.
 @derive(Copy) pub enum Act {
@@ -12,6 +12,8 @@ namespace emaki
     Resize { id: u64, w: f32, x: f32 }
     Draw { id: u64 }
     Erase
+    /// An arrow being drawn from a block to where the pointer is.
+    Join { from: u64 }
     /// A box that selects what it touches, from this corner of the board.
     Around { x: f32, y: f32 }
 }
@@ -49,13 +51,19 @@ pub struct Desk {
     /// The drawing that the next line joins when it is near.
     priv inked: u64 = 0
     pub pages: Map<u64, Drawn> = Map.new()
+    /// What an agent just made and is still to come in, one after the other.
+    pub fresh: Vec<u64> = []
+    /// The agent's last change, as long as nobody changed anything after it.
+    pub agent_rev: u64 = 0xffff_ffff_ffff
+    pub agent_who: str = ""
+    pub agent_at: u64 = 0
 }
 pub fn Desk.of(board: Board) -> Desk { Desk { board: board.clone() } }
 
 pub const COLORS: u64 = 5
 pub const BAR_H: f32 = 48.0
-/// The bar's buttons: five tools, add a picture, five colours.
-pub const BAR_CELLS: u64 = 11
+/// The bar's buttons: six tools, add a picture, five colours.
+pub const BAR_CELLS: u64 = 12
 pub fn App.bar_place(a: App) -> (f32, f32, f32) {
     let cell = lo(44.0, (a.w - 32.0) / BAR_CELLS.to_f32())
     let w = cell * BAR_CELLS.to_f32() + 12.0
@@ -65,7 +73,7 @@ pub fn App.bar_place(a: App) -> (f32, f32, f32) {
 pub fn App.high(a: App, b: Block) -> f32 {
     if !(b.what is .Text) { return b.h }
     if a.desk.writing && a.desk.open == b.id { let l = a.ed.boxes[a.ed.boxes.len() - 1]; return hi(l.y + l.h, 30.0) + PAD_Y * 2.0 }
-    if a.desk.pages.get_view(b.id) is .Some(d) { hi(d.page.h, 24.0) + PAD_Y * 2.0 } else { 90.0 }
+    if a.desk.pages.get_view(b.id) is .Some(d) { hi(d.page.h, 24.0) + PAD_Y * 2.0 } else if b.h > 0.0 { b.h } else { 90.0 }
 }
 /// The note's block hides while nothing is in it.
 pub fn App.there(a: App, b: Block) -> bool { !(b.id == MAIN && b.text.len() == 0 && b.ink.len() == 0) || (a.desk.writing && a.desk.open == MAIN) }
@@ -81,6 +89,20 @@ pub fn App.block_at(a: App, x: f32, y: f32, ink_too: bool) -> Option<u64> {
         if x >= b.x - more && x <= b.x + b.w + more && y >= b.y - more && y <= b.y + a.high(b) + more { found = .Some(b.id) }
     }
     found
+}
+/// Where a block is, with the height it really has.
+pub fn App.area(a: App, id: u64) -> Option<Area> {
+    let .Some(i) = a.desk.board.at(id) else { return .None }
+    let b = a.desk.board.blocks[i]
+    .Some(Area { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + a.high(b) })
+}
+/// The arrow a point is on.
+pub fn App.arrow_at(a: App, x: f32, y: f32) -> Option<u64> {
+    for r in a.desk.board.arrows {
+        let (Some(f), Some(t)) = (a.area(r.from), a.area(r.to)) else { continue }
+        if distance(arrow_path(f, t, r.from < r.to), x, y) < 13.0 / a.desk.zoom { return .Some(r.id) }
+    }
+    .None
 }
 pub fn App.is_picked(a: App, id: u64) -> bool { a.desk.picked.contains(id) }
 
@@ -100,7 +122,7 @@ pub fn App.settle_open(mut a: App) {
     a.desk.board.blocks[i].text = text
 }
 /// `other` when it is another block than before, whose past is not this one's.
-priv fn App.load_open(mut a: App, other: bool) {
+pub fn App.load_open(mut a: App, other: bool) {
     let i = a.desk.board.at(a.desk.open) ?? 0
     a.desk.open = a.desk.board.blocks[i].id
     let text = a.desk.board.blocks[i].text.clone()
@@ -138,10 +160,10 @@ priv fn App.board_undo(mut a: App, back: bool) {
 
 /// Looks at a part of the board as large as fits.
 pub fn App.look_at(mut a: App, x0: f32, y0: f32, x1: f32, y1: f32) {
-    let room = a.h - BAR_H - 100.0
-    a.desk.zoom = hi(lo(lo((a.w - 80.0) / hi(x1 - x0, 1.0), room / hi(y1 - y0, 1.0)), 1.0), 0.08)
+    let room = if a.still { a.h - 60.0 } else { a.h - BAR_H - 100.0 }
+    a.desk.zoom = hi(lo(lo((a.w - (if a.still { 60.0 } else { 80.0 })) / hi(x1 - x0, 1.0), room / hi(y1 - y0, 1.0)), 1.0), 0.08)
     a.desk.x = (x0 + x1) / 2.0
-    a.desk.y = (y0 + y1) / 2.0 + 18.0 / a.desk.zoom
+    a.desk.y = (y0 + y1) / 2.0 + (if a.still { 0.0 } else { 18.0 }) / a.desk.zoom
     a.desk.glide = true
     a.desk.placed = true
 }
@@ -177,6 +199,7 @@ pub fn App.flip(mut a: App) {
 
 pub fn App.start_writing(mut a: App, id: u64) {
     a.open_block(id)
+    for b in mut a.desk.board.blocks { if b.id == id { b.by = "" } }
     a.desk.writing = true
     a.desk.picked = [id]
     a.desk.tool = .Pick
@@ -199,6 +222,7 @@ pub fn App.stop_writing(mut a: App) {
         a.desk.open = MAIN
         a.load_open(true)
     }
+    a.desk.board.prune()
     a.refit()
 }
 pub fn App.new_text(mut a: App, x: f32, y: f32, w: f32) {
@@ -253,12 +277,12 @@ priv fn App.zoom_by(mut a: App, by: f32, x: f32, y: f32) {
 pub fn App.take_tool(mut a: App, t: Tool) { a.stop_writing(); a.desk.tool = t; a.desk.inked = 0; if !(t is .Pick) { a.desk.picked = [] } }
 priv fn App.take_color(mut a: App, c: u64) {
     if a.desk.tool is .Highlighter { a.desk.light = c } else { a.desk.color = c }
-    if a.desk.tool is .Pick | .Write | .Eraser { a.take_tool(.Marker) }
+    if a.desk.tool is .Pick | .Write | .Eraser | .Connect { a.take_tool(.Marker) }
 }
 
 priv fn App.bar_press(mut a: App, i: u64) {
     if i == 0 { a.take_tool(.Pick) } else if i == 1 { a.take_tool(.Write) } else if i == 2 { a.take_tool(.Marker) } else if i == 3 { a.take_tool(.Highlighter) }
-    else if i == 4 { a.take_tool(.Eraser) } else if i == 5 { a.stop_writing(); a.out.push(.PickPicture) } else { a.take_color(i - 6) }
+    else if i == 4 { a.take_tool(.Eraser) } else if i == 5 { a.take_tool(.Connect) } else if i == 6 { a.stop_writing(); a.out.push(.PickPicture) } else { a.take_color(i - 7) }
 }
 
 pub fn App.drop_picked(mut a: App) {
@@ -273,6 +297,7 @@ pub fn App.drop_picked(mut a: App) {
         a.desk.board.blocks[i].ink = []
     }
     a.desk.board.blocks.retain { b => b.id == MAIN || !gone.contains(b.id) }
+    a.desk.board.arrows.retain { r => !gone.contains(r.id) && !gone.contains(r.from) && !gone.contains(r.to) }
     a.desk.picked = []
     let lost = a.desk.board.at(a.desk.open) is .None
     if lost { a.desk.open = MAIN }
@@ -338,6 +363,8 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
     else if c == '3' || c == 'm' { a.take_tool(.Marker) }
     else if c == '4' || c == 'n' { a.take_tool(.Highlighter) }
     else if c == '5' || c == 'e' { a.take_tool(.Eraser) }
+    else if c == '6' || c == 'a' { a.take_tool(.Connect) }
+    else if c == 'r' { a.start_naming() }
     else if c == 'c' { a.take_color(((if a.desk.tool is .Highlighter { a.desk.light } else { a.desk.color }) + 1) % COLORS) }
     else if c == 'x' || c == K_DEL || c == K_BS { a.drop_picked() }
     else if c == 'u' { a.board_undo(true) }
@@ -354,6 +381,7 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
             let .Some(i) = a.desk.board.at(id) else { continue }
             if a.desk.board.blocks[i].what is .Text { a.start_writing(id); return }
         }
+        if a.desk.picked.len() == 1 { a.start_naming(); return }
         if c == 'i' && a.desk.picked.len() == 0 { let (x, y) = a.free_place(); a.new_text(x, y, CARD_W) }
     } else if c == 'o' {
         // A caption, or the next thought: right under the chosen block and as wide.
@@ -392,6 +420,9 @@ pub fn App.desk_down(mut a: App, x: f32, y: f32, clicks: u32, button: u8, shift:
             a.desk.inked = id
             a.desk.act = .Draw { id }
         }
+        .Connect => {
+            if a.block_at(p.0, p.1, false) is .Some(id) { a.desk.picked = [id]; a.desk.act = .Join { from: id } } else { a.take_tool(.Pick) }
+        }
         .Eraser => { a.remember(); let z = a.desk.zoom; let _ = a.desk.board.erase(p.0, p.1, 7.0 / z); a.desk.act = .Erase }
         .Write => { if a.block_at(p.0, p.1, false) is .Some(id) && a.is_text(id) { a.start_writing(id) } else { a.new_text(p.0 - 20.0, p.1 - PAD_Y - 14.0, CARD_W) } }
         .Pick => {
@@ -403,6 +434,11 @@ pub fn App.desk_down(mut a: App, x: f32, y: f32, clicks: u32, button: u8, shift:
                 if (x - hx).abs() < 14.0 && (y - hy).abs() < 14.0 { let w = b.w; a.remember(); a.desk.act = .Resize { id, w, x }; return }
             }
             let .Some(id) = a.block_at(p.0, p.1, true) else {
+                if a.arrow_at(p.0, p.1) is .Some(r) {
+                    a.desk.picked = [r]
+                    if clicks >= 2 { a.start_naming() }
+                    return
+                }
                 if clicks >= 2 { a.new_text(p.0 - 20.0, p.1 - PAD_Y - 14.0, CARD_W); return }
                 if !shift { a.desk.picked = [] }
                 a.desk.act = .Around { x: p.0, y: p.1 }
@@ -450,6 +486,7 @@ pub fn App.desk_move(mut a: App, x: f32, y: f32) {
                 for b in a.desk.board.blocks { if ids.contains(b.id) { top.push(b.clone()) } else { low.push(b.clone()) } }
                 for b in top { low.push(b.clone()) }
                 a.desk.board.blocks = low
+                for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.by = "" } }
             }
             for b in mut a.desk.board.blocks { if ids.contains(b.id) { b.x += dx; b.y += dy } }
             a.desk.act = .Move { x: p.0, y: p.1, far: true }
@@ -457,6 +494,7 @@ pub fn App.desk_move(mut a: App, x: f32, y: f32) {
         .Resize { id, w, x: fx } => {
             if a.desk.board.at(id) is .Some(i) { let to = w + (x - fx) / a.desk.zoom; a.desk.board.blocks[i].resize(to) }
         }
+        .Join { .. } => {}
         .Draw { id } => { if a.desk.board.at(id) is .Some(i) { let z = a.desk.zoom; a.desk.board.blocks[i].stroke_to(p.0, p.1, 2.0 / z) } }
         .Erase => { let z = a.desk.zoom; let _ = a.desk.board.erase(p.0, p.1, 7.0 / z) }
         .Around { x: fx, y: fy } => {
@@ -467,6 +505,19 @@ pub fn App.desk_move(mut a: App, x: f32, y: f32) {
 }
 pub fn App.desk_lift(mut a: App) {
     if a.desk.act is .Draw { id } { if a.desk.board.at(id) is .Some(i) { a.desk.board.blocks[i].stroke_done() } }
+    if a.desk.act is .Join { from } {
+        let p = a.to_board(a.desk.mouse_x, a.desk.mouse_y)
+        a.desk.act = .None
+        if a.block_at(p.0, p.1, false) is .Some(to) { if to != from { a.remember(); let id = a.desk.board.connect(from, to, "", ""); a.desk.picked = [id] } }
+        else {
+            // Let go on the bare board, the arrow leads to a new thought.
+            a.new_text(p.0 - 20.0, p.1 - PAD_Y - 14.0, 300.0)
+            let to = a.desk.open
+            if to != from { let _ = a.desk.board.connect(from, to, "", "") }
+        }
+        a.desk.tool = .Pick
+        return
+    }
     // Where a gesture ends is what is kept, also when it was saved on the way.
     if a.desk.act is .Draw { .. } | .Resize { .. } | .Erase | .Move { far: true, .. } { a.desk.rev += 1 }
     a.desk.act = .None

@@ -1,7 +1,7 @@
 /// The window, the loop, and everything that touches the disk, the clipboard and the speaker.
 namespace emaki
 
-priv fn folder(which: u32) -> str needs { Native } {
+pub fn folder(which: u32) -> str needs { Native } {
     let b: Vec<u8> = Vec.zeroed_u8(2048)
     let n = Native.folder(which, mut b)
     std.text.from_utf8_slice(b[0..n]) ?? ""
@@ -10,7 +10,7 @@ priv fn folder(which: u32) -> str needs { Native } {
 priv struct Shot { name: str, keys: str, wait: u64 }
 
 /// The folder with a note's pictures and board: "Day.md" has "Day.files".
-priv fn side(path: str) -> str { "${if path.ends_with(".md") { path[0..path.len() - 3] } else { path }}.files" }
+pub fn side(path: str) -> str { "${if path.ends_with(".md") { path[0..path.len() - 3] } else { path }}.files" }
 
 /// Saves a note that changed: the words, and the board if there is one. A note changed by another program meanwhile keeps
 /// that version, and ours goes beside it.
@@ -23,6 +23,7 @@ priv fn save(mut a: App, dir: str, mut on_disk: Disk) needs { std.sys.Fs, std.sy
 }
 priv fn save_note(mut a: App, dir: str, mut disk: str, mut board: str) needs { std.sys.Fs, std.sys.Clock } {
     if !a.unsaved() { return }
+    a.note_down()
     // Words being written count too, without ending the writing.
     let open = a.ed.text()
     let text = ""
@@ -52,13 +53,17 @@ priv fn save_note(mut a: App, dir: str, mut disk: str, mut board: str) needs { s
     if ok && (used || (std.sys.Fs.exists(file) ?? false)) {
         let blocks = a.desk.board.saved()
         for i in 0..a.desk.board.blocks.len() { if a.desk.board.blocks[i].id == a.desk.open && a.desk.open != MAIN { blocks[i].text = open.clone() } }
-        let json = std.json.encode(SavedBoard { shown: a.desk.shown, x: tenths(a.desk.x), y: tenths(a.desk.y), zoom: (a.desk.zoom * 1000.0).to_i64(), blocks })
+        let json = std.json.encode(SavedBoard { shown: a.desk.shown, x: tenths(a.desk.x), y: tenths(a.desk.y), zoom: (a.desk.zoom * 1000.0).to_i64(), blocks, arrows: a.desk.board.saved_arrows(), next: a.desk.board.next, scale: a.desk.board.scale.clone() })
         let _ = (try std.sys.Fs.make_dir_all(side(a.path))).ok()
         // A board that is not the one we left there is somebody else's: it is kept beside ours.
         let there = std.sys.Fs.read_text(file) ?? ""
         if there.len() > 0 && there != board && there != json && !keep_aside(file, side(a.path)) { ok = false; a.toast = "The board changed elsewhere, and could not be kept"; a.toast_on = true; return }
         ok = (try std.sys.Fs.write_atomic(file, json)).ok() is .Some(_)
-        if ok { board = json }
+        if ok {
+            board = json
+            // The same in words, for whoever comes by without the emaki command.
+            let _ = (try std.sys.write_text("${side(a.path)}/board.md", "${outline(a.board_now(), title_of(split_lines(text)), side(a.path), [])}\n(Written by Emaki on every save; changes here are not read. `emaki guide` tells how to change the board.)\n")).ok()
+        }
     }
     if ok { a.saved = a.ed.rev; a.desk.saved = a.desk.rev } else { a.toast = "Could not save to $dir"; a.toast_on = true }
 }
@@ -130,19 +135,146 @@ priv fn bring(mut a: App, files: str, at: Option<(f32, f32)>, dir: str, mut disk
 
 priv const DAY: str = "%A %e %B %Y"
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide { Native, ui.WindowHost } {
-    let args = std.os.args()
-    let here = folder(0)
+/// The folder this program's fonts and sounds are in; the command lives one below.
+pub fn here_dir() -> str needs { Native, std.sys.Fs } {
+    let h = folder(0)
+    if !(std.sys.Fs.exists("$h/fonts") ?? false) && (std.sys.Fs.exists("$h/../fonts") ?? false) { "$h/.." } else { h }
+}
+pub fn std_text(b: [u8]) -> str { std.text.from_utf8_slice(b) ?? "" }
+/// Whether all the words of `q` are in `title`, in any case.
+pub fn has_words(title: str, q: str) -> bool {
+    let low = ""
+    for c in title.chars() { std.text.push_char(mut low, std.text.lower_char(c)) }
+    for w in q.split(" ") { let s = ""; for c in w.chars() { std.text.push_char(mut s, std.text.lower_char(c)) }; if !low.contains(s) { return false } }
+    q.trim().len() > 0
+}
+pub fn picture_of(path: str) -> str { "${side(path)}/board.png" }
+
+/// The board of a note on disk in words.
+pub fn show_note(path: str, picked: Vec<u64>) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let board = if (try { std.json.decode<SavedBoard>(std.sys.Fs.read_text("${side(path)}/board.json")?)? }).ok() is .Some(s) { board_from(s, text) } else { Board.of(text) }
+    for b in mut board.blocks { if b.what is .Text && b.h <= 0.0 { b.h = guess_high(b.text, b.w) } }
+    outline(board, title_of(split_lines(text)), side(path), picked)
+}
+
+/// Steps on a note that no window has open.
+pub fn on_disk(path: str, move call: Call, dir: str) -> Answer needs { Native, std.sys.Fs, std.sys.Clock } {
+    let a = App.new()
+    let disk = Disk {}
+    load(mut a, path, mut disk)
+    if a.path != path { return Answer { ok: false, said: ["could not open $path"] } }
+    if call.ops.len() == 0 { return Answer { ok: true, said: [], path: path.clone() } }
+    let wrong = bring_pictures(mut call, side(path))
+    if wrong.len() > 0 { return Answer { ok: false, said: [wrong] } }
+    for b in mut a.desk.board.blocks { if b.what is .Text && b.h <= 0.0 { b.h = guess_high(b.text, b.w) } }
+    match a.desk.board.act(call, 0) {
+        .Err(e) => Answer { ok: false, said: [e] }
+        .Ok(said) => {
+            a.load_open(false)
+            a.desk.rev += 1
+            save(mut a, dir, mut disk)
+            if a.unsaved() { Answer { ok: false, said: ["could not save $path"] } } else { Answer { ok: true, said, path: a.path.clone() } }
+        }
+    }
+}
+
+/// A call from the command, done on the open board while the person watches, and saved.
+priv fn answer(mut a: App, move call: Call, dir: str, mut disk: Disk) -> Answer needs { Native, std.sys.Fs, std.sys.Clock } {
+    if a.path.len() == 0 {
+        // An agent needs a file to speak of.
+        a.path = fresh_path(dir)
+        if (try std.sys.Fs.write_atomic(a.path, "")).ok() is .None { a.path = ""; return Answer { ok: false, said: ["Emaki could not give the note a file"] } }
+        disk = Disk {}
+        a.desk.rev += 1
+    }
+    let grouped = a.desk.agent_rev == a.desk.rev
+    if call.ops.len() > 0 {
+        let wrong = bring_pictures(mut call, side(a.path))
+        if wrong.len() > 0 { return Answer { ok: false, said: [wrong] } }
+        match a.agent(call, std.sys.Clock.now() / 1000000) {
+            .Err(e) => return Answer { ok: false, said: [e] }
+            .Ok(said) => { save(mut a, dir, mut disk); return Answer { ok: !a.unsaved(), said, path: a.path.clone() } }
+        }
+    }
+    // Only looking: what is on disk must be what the person sees.
+    a.desk.rev += 1
+    if grouped { a.desk.agent_rev = a.desk.rev }
+    save(mut a, dir, mut disk)
+    Answer { ok: !a.unsaved(), said: [], path: a.path.clone() }
+}
+
+/// How each harness is started for one question: it may use the emaki command and read, and with a project folder change files there.
+priv fn harness_line(which: u64, model: str, folder: str, here: str, project: bool) -> str needs { Native } {
+    // Only what a model's name is made of reaches the command line.
+    let m = ""
+    for c in model.chars() { if class_of(c, false) == 1 || c == '/' || c == '-' || c == '.' || c == ':' { std.text.push_char(mut m, c) } }
+    if which == 0 {
+        let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"$folder*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
+        Native.env("OPENCODE_CONFIG_CONTENT", "{\"permissions\":[$rules]}")
+        return "cmd.exe /d /s /c \"opencode run --standalone${if m.len() > 0 { " -m $m" } else { "" }}\""
+    }
+    if which == 1 {
+        // Its rules cannot tell commands apart in PowerShell, so it gets its sandbox: there commands reach only these folders
+        // and no network, whatever the person's own setting is.
+        let allow = "\\\"read_file(*)\\\"${if project { ",\\\"write_file(*)\\\"" } else { "" }}"
+        return "agy.exe${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p \"Read the file $folder/question.md and do what it asks.\""
+    }
+    if which == 2 { return "cmd.exe /d /s /c \"pi -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e \"$here/agents/pi-emaki.ts\" --tools read,grep,find,ls,emaki${if project { ",edit,write" } else { "" }}\"" }
+    "claude.exe -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project { " Edit Write --permission-mode acceptEdits" } else { "" }}"
+}
+
+/// Without the colours and cursor movements meant for terminals.
+priv fn plain(s: str) -> str {
+    let out = ""
+    let skip = false
+    for c in s.replace("\r", "").chars() {
+        if c == 27 { skip = true; continue }
+        if skip { if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { skip = false }; continue }
+        std.text.push_char(mut out, c)
+    }
+    out.trim().clone()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide { Native, ui.WindowHost } { run(std.os.args()) } }
+
+pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let here = here_dir()
     // --shots FILE FOLDER: plays keys and takes pictures, without a window, for checking how it looks.
     // --film FILE FOLDER does the same in real time, and writes a film and the times of its keys.
     let filmed = args.len() >= 3 && args[0] == "--film"
-    let trial = filmed || (args.len() >= 3 && args[0] == "--shots")
-    let dir = if trial { args[2].clone() } else { "${folder(1)}/Emaki" }
-    let conf = if trial { "$dir/settings.json" } else { "${folder(2)}/emaki/settings.json" }
+    // --look NOTE PICTURE BLOCKS…: a picture of a board with a number on every block.
+    let still = args.len() >= 3 && args[0] == "--look"
+    let trial = still || filmed || (args.len() >= 3 && args[0] == "--shots")
+    let home = home()
+    let dir = if still { notes_dir() } else if trial { args[2].clone() } else { notes_dir() }
+    let calls = calls_dir()
+    let conf = if trial && !still { "$dir/settings.json" } else { "$home/settings.json" }
+    // A film is a board like any other to an agent.
+    let live = !trial || filmed
     let _ = (try std.sys.Fs.make_dir_all(dir)).ok()
     let a = App.new()
     let disk = Disk {}
     if (try { std.json.decode<Settings>(std.sys.Fs.read_text(conf)?)? }).ok() is .Some(s) { a.apply_settings(s) }
+    if still {
+        load(mut a, args[1], mut disk)
+        if a.path.len() == 0 { return 3 }
+        a.still = true
+        a.split = false
+        a.focus = false
+        a.desk.shown = true
+        a.ed.mode = .Normal
+        // The picture has the shape of what it shows.
+        let (x0, y0, x1, y1): (f32, f32, f32, f32) = (1000000.0, 1000000.0, -1000000.0, -1000000.0)
+        let wanted: Vec<u64> = []
+        for i in 3..args.len() { if (try a.desk.board.find(args[i], Map.new())).ok() is .Some(id) { wanted.push(id) } }
+        for b in a.desk.board.blocks { if a.there(b) && (wanted.len() == 0 || wanted.contains(b.id)) { x0 = lo(x0, b.x); y0 = lo(y0, b.y); x1 = hi(x1, b.x + b.w); y1 = hi(y1, b.y + a.high(b)) } }
+        let (bw, bh) = (hi(x1 - x0, 300.0) + 90.0, hi(y1 - y0, 200.0) + 90.0)
+        let k = lo(lo(1500.0 / bw, 1100.0 / bh), 1.0)
+        a.w = std.f32.round(hi(bw * k, 420.0))
+        a.h = std.f32.round(hi(bh * k, 340.0))
+    }
+    if filmed && args.len() > 3 { load(mut a, args[3], mut disk) }
     if !trial && args.len() > 0 { let p = args[0].replace("\\", "/"); load(mut a, p, mut disk) }
     let speaker = if trial { false } else { Native.sound_open() != 0 }
     let loaded: Vec<u64> = []
@@ -171,8 +303,28 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
     let shown: u64 = 0
     let px: Vec<u8> = if filmed { Vec.zeroed_u8(2560 * 1440 * 4) } else { [] }
     let taps: Vec<str> = []
+    let marks: Vec<str> = []
+    let film_held: u64 = 0
+    let awaiting = false
     if filmed { a.film.on = true; a.film.title = "Emaki/a quiet place to write, draw and think"; a.film.title_on = true; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
-    let script = if trial && !filmed { read_script(args[1]) } else { [] }
+    let still_at: u64 = 0
+    let told = ""
+    let was_told_focus = false
+    let polled: u64 = 0
+    let stamp: (i64, i64) = (0, 0)
+    let heard: Vec<u8> = []
+    let aside: Vec<u8> = []
+    let asked_from = ""
+    if live {
+        // Agents started from here find the command, and this board.
+        Native.path_first(if std.sys.Fs.exists("$here/bin") ?? false { "$here/bin" } else { here })
+        for h in harnesses() { a.harness_there.push(Native.there(h.1) != 0) }
+        let saved = std.sys.Fs.read_text(conf) ?? ""
+        if !saved.contains("\"agent\":\"") || saved.contains("\"agent\":\"\"") { for i in 0..a.harness_there.len() { if a.harness_there[i] { a.harness = i; break } } }
+        let _ = (try std.sys.Fs.make_dir_all("$home/open")).ok()
+        let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
+    }
+    let script = if trial && !filmed && !still { read_script(args[1]) } else { [] }
     let step: u64 = 0
     let due: u64 = 0
 
@@ -192,7 +344,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
                 }
             } else {
                 let ms = ((std.sys.Clock.now() - film_start) / 1000000)
-                while beat < beats.len() && beats[beat].0 <= ms { a.play(beats[beat].1); beat += 1; r.invalidate(ui.app.MAIN) }
+                while beat < beats.len() && beats[beat].0 + film_held <= ms {
+                    // The script stands still while an agent works; the camera does not.
+                    if beats[beat].1 is .Await && a.agent.on { film_held = ms + 16 - beats[beat].0; if !awaiting { awaiting = true; marks.push("$ms begin") }; break }
+                    if awaiting && !a.agent.on { awaiting = false; marks.push("$ms end") }
+                    a.play(beats[beat].1); beat += 1; r.invalidate(ui.app.MAIN) }
                 let want = ms * 60 / 1000 + 1
                 if want > frames {
                     let _ = r.with_window(ui.app.MAIN) { w => let _ = w.read_pixels(mut px) }
@@ -200,8 +356,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
                     frames = want
                 }
                 for o in a.out { if o is .Tap(t) { let file: str = match t { .Letter(n) => "press-GENERIC_R$n", .Space => "press-SPACE", .Enter => "press-ENTER", .Back => "press-BACKSPACE", .Release => "release-GENERIC" }; taps.push("$ms ${voices()[a.voice()].dir}/$file") } }
-                if beat >= beats.len() { Native.film_close(); let _ = (try std.sys.write_text("$dir/taps.txt", std.text.join(taps, "\n"))).ok(); r.request_quit() }
+                if beat >= beats.len() { Native.film_close(); let _ = (try std.sys.write_text("$dir/marks.txt", std.text.join(marks, "\n"))).ok(); let _ = (try std.sys.write_text("$dir/taps.txt", std.text.join(taps, "\n"))).ok(); r.request_quit() }
             }
+            r.wake_now()
+        } else if still {
+            // Everything is in place once the pictures and pages are there; then the part that was asked for.
+            let ms = (std.sys.Clock.now() - start) / 1000000
+            if still_at == 0 && ms > 250 {
+                for i in 3..args.len() { if (try a.desk.board.find(args[i], Map.new())).ok() is .Some(id) { a.desk.picked.push(id) } }
+                a.see_all()
+                a.desk.picked = []
+                a.desk.glide = false
+                still_at = ms
+            } else if still_at > 0 && ms > still_at + 450 { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(args[2]) }; r.request_quit() }
             r.wake_now()
         } else if trial {
             // Time for the springs to arrive before each picture.
@@ -280,9 +447,57 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
                 .Folder => Native.open(dir.replace("/", "\\"))
                 .Open(url) => if url.starts_with("https://") || url.starts_with("http://") { Native.open(url) }
                 .Settings => {
-                    let _ = (try { if !trial { std.sys.Fs.make_dir_all("${folder(2)}/emaki")? }; std.sys.write_text(conf, std.json.encode(a.settings()))? }).ok()
+                    let _ = (try { if !trial { std.sys.Fs.make_dir_all(home)? }; std.sys.write_text(conf, std.json.encode(a.settings()))? }).ok()
                 }
                 .FullScreen => { let _ = r.send(mut a, ui.app.MAIN, Msg.Lift) { mut _a, move _m, mut c => c.fullscreen() } }
+                .PickProject => {
+                    let name: Vec<u8> = Vec.zeroed_u8(4096)
+                    let n = Native.pick_folder(mut name)
+                    if n > 0 {
+                        let f = std.text.from_utf8_slice(name[0..n]) ?? ""
+                        if a.path.len() == 0 { a.path = fresh_path(dir); a.desk.rev += 1; save(mut a, dir, mut disk) }
+                        let path = a.path.clone()
+                        a.projects.retain { p => p.note != path }
+                        a.projects.push(Project { note: path, folder: f.clone() })
+                        a.agent.project = f.clone()
+                        a.out.push(.Settings)
+                        a.say("Agents asked from this note may change files in $f")
+                    }
+                }
+                .Ask { words, about } => {
+                    let seen = answer(mut a, Call { who: "", ops: [] }, dir, mut disk)
+                    let h = harnesses()[a.harness].clone()
+                    if !seen.ok { a.say("The note could not be saved, so nobody was asked") }
+                    else if Native.there(h.1) == 0 { a.say("${h.0} is not on this computer. :harness chooses another") }
+                    else {
+                        let files = side(a.path)
+                        let _ = (try std.sys.Fs.make_dir_all(files)).ok()
+                        a.agent.project = ""
+                        for p in a.projects { if p.note == a.path && (std.sys.Fs.exists(p.folder) ?? false) { a.agent.project = p.folder.clone() } }
+                        let names: Vec<str> = []
+                        for id in about {
+                            if a.desk.board.at(id) is .Some(i) { let t = a.desk.board.blocks[i].title(); names.push(if t.len() > 0 { "b$id \"$t\"" } else { "b$id" }) }
+                            for q in a.desk.board.arrows { if q.id == id { names.push("arrow a$id") } }
+                        }
+                        let question = asked(words, names, show_note(a.path, about), a.agent.project)
+                        let _ = (try std.sys.write_text("$files/question.md", question)).ok()
+                        Native.env("EMAKI_NOTE", a.path)
+                        Native.env("EMAKI_AS", h.0)
+                        Native.env("EMAKI_HOME", home)
+                        Native.env("EMAKI_CALLS", calls)
+                        let line = harness_line(a.harness, a.model(), files, here, a.agent.project.len() > 0)
+                        heard = []
+                        aside = []
+                        asked_from = a.path.clone()
+                        if Native.agent_start(line, if a.agent.project.len() > 0 { a.agent.project.clone() } else { files }, question) != 0 {
+                            a.agent.on = true
+                            a.agent.who = h.0.clone()
+                            a.agent.time = 0
+                            a.agent.said_on = false
+                        } else { a.say("${h.0} did not start") }
+                    }
+                }
+                .StopAgent => { if a.agent.on { Native.agent_stop() } else { a.say("No agent is at work") } }
                 .Quit => if !a.unsaved() { r.request_quit() }
             }
             r.invalidate(ui.app.MAIN)
@@ -303,6 +518,63 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
                 let at: Option<(f32, f32)> = if a.desk.shown { .Some(a.to_board(x, y)) } else { .None }
                 bring(mut a, s, at, dir, mut disk)
                 r.invalidate(ui.app.MAIN)
+            }
+        }
+        if live {
+            // Which note is open, for the command to find.
+            let mine = std.json.encode(Open { pid: Native.pid().to_u64(), path: a.path.clone(), title: title_of(a.ed.lines), selected: if a.desk.shown { a.desk.picked.clone() } else { [] }, at: 0 })
+            if mine != told || (a.focused && !was_told_focus) {
+                told = mine.clone()
+                let _ = (try std.sys.Fs.write_atomic("$home/open/${Native.pid()}.json", mine.replace("\"at\":0}", "\"at\":${std.sys.Clock.wall().ns}}"))).ok()
+            }
+            was_told_focus = a.focused
+            // Calls ring; and now and then somebody looks, in case a ring was missed.
+            let now = std.sys.Clock.now() / 1000000
+            if Native.called() != 0 || now > polled + (if filmed { 60 } else if a.agent.on { 400 } else { 1400 }) {
+                polled = now
+                for c in take_calls(calls, Native.pid()) {
+                    if filmed { if c.1 is .Some(call) { marks.push("${(std.sys.Clock.now() - film_start) / 1000000} call ${std.json.encode(call)}") } }
+                    let said = if c.1 is .Some(call) { answer(mut a, call.clone(), dir, mut disk) } else { Answer { ok: false, said: ["Emaki could not read that"] } }
+                    let _ = (try std.sys.Fs.write_atomic("$calls/${c.0}.answer", std.json.encode(said))).ok()
+                    r.invalidate(ui.app.MAIN)
+                }
+                // The note changed under us, with nothing of ours waiting to be saved: the change is taken in, and can be undone.
+                if a.path.len() > 0 && !a.unsaved() && !a.busy {
+                    let file = "${side(a.path)}/board.json"
+                    let s = ((if (try std.sys.Fs.stat(a.path)).ok() is .Some(t) { t.modified.ns } else { 0 }), (if (try std.sys.Fs.stat(file)).ok() is .Some(t) { t.modified.ns } else { 0 }))
+                    if s != stamp {
+                        stamp = s
+                        let (text, board) = (std.sys.Fs.read_text(a.path) ?? disk.text.clone(), std.sys.Fs.read_text(file) ?? disk.board.clone())
+                        if s.0 != 0 && (text != disk.text || board != disk.board) {
+                            let new: Option<SavedBoard> = if board != disk.board { (try std.json.decode<SavedBoard>(board)).ok() } else { .None }
+                            if text != disk.text || new is .Some(_) { a.changed_outside(text, new); disk = Disk { text, board }; a.saved = a.ed.rev; a.desk.saved = a.desk.rev; r.invalidate(ui.app.MAIN) }
+                        }
+                    }
+                }
+            }
+            if a.agent.on {
+                let some: Vec<u8> = Vec.zeroed_u8(65536)
+                let state = 0u32
+                let n = Native.agent_read(mut some, mut state)
+                if state == 4 { for i in 0..n { aside.push(some[i]) }; if aside.len() > 60000 { aside.drop_front(aside.len() - 30000) } }
+                else { for i in 0..n { if heard.len() < 400000 { heard.push(some[i]) } } }
+                if state == 1 || state == 2 {
+                    a.agent.on = false
+                    let said = plain(std.Vec.to_str(heard) ?? "")
+                    // Without an answer, the end of what it said on the side tells why.
+                    if said.len() == 0 && state == 2 {
+                        let all = split_lines(plain(std.Vec.into_str_lossy(aside.clone())))
+                        said = std.text.join(all.slice(less(all.len(), 6), all.len()), "\n")
+                    }
+                    // Before its answer OpenCode says who it is.
+                    if said.starts_with("> ") && (try said.find("\n")).ok() is .Some(i) { said = said[i..said.len()].trim().clone() }
+                    a.agent.said = if said.len() > 0 { said } else if state == 1 { "Done." } else { "${a.agent.who} stopped without an answer." }
+                    let shown_said = if a.agent.said.len() > 1500 { "${a.agent.said[0..a.agent.said.floor_char_boundary(1500)]}…" } else { a.agent.said.clone() }
+                    a.agent.page = set_page(shown_said, CARD, 14.5, mut meter) { ask, mut widths => let _ = r.with_window(ui.app.MAIN) { w => for key in ask { let q = meter_ask(key); widths.push(w.measure_text(q.2, q.0, q.1, "")) } } }
+                    a.agent.said_on = true
+                    let _ = (try std.sys.Fs.remove("${side(asked_from)}/question.md")).ok()
+                    r.invalidate(ui.app.MAIN)
+                }
             }
         }
         if a.tex.len() == 0 && tex.len() > 0 {
@@ -345,27 +617,32 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } { provide {
             r.invalidate(ui.app.MAIN)
         }
     }
+    if live { let _ = (try std.sys.Fs.remove("$home/open/${Native.pid()}.json")).ok() }
+    if still { return 0 }
     save(mut a, dir, mut disk)
     if a.unsaved() && !trial {
         // The usual place refused. The words go where settings go, rather than nowhere.
-        let rescue = "${folder(2)}/emaki/rescued"
+        let rescue = "$home/rescued"
         let _ = (try std.sys.Fs.make_dir_all(rescue)).ok()
         a.settle_open()
         let _ = (try std.sys.Fs.write_atomic(fresh_path(rescue), a.whole_text())).ok()
     }
     0
-} }
+}
 
 priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let name = if a.ed.is_empty() { "Emaki" } else { let t = title_of(a.ed.lines); if t.len() > 0 { t } else { "Emaki" } }
     sh.window_with(ui.app.MAIN, name, ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.Size { w: if a.film.on { 1280.0 } else { 1060.0 }, h: 720.0 }, min: .Some(ui.Size { w: 380.0, h: 320.0 }) }
+        kind: .Standard { initial_size: ui.Size { w: if a.film.on { 1280.0 } else if a.still { a.w } else { 1060.0 }, h: if a.still { a.h } else { 720.0 } }, min: .Some(ui.Size { w: 380.0, h: 320.0 }) }
         theme: if a.theme is .Paper { .Light } else { .Dark }
     })
     sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
     // A new name starts the time again: at every key, and at every change of the text.
     if a.focused && a.blinks < REST { sh.every("blink-${a.beat}", std.time.millis(560), .Blink) }
     if a.unsaved() { sh.every("save-${a.ed.rev}", std.time.millis(900), .Autosave) }
+    if a.desk.fresh.len() > 0 { sh.every("reveal-${a.desk.fresh.len()}", std.time.millis(150), .Reveal) }
+    if a.agent.on { sh.every("agent", std.time.millis(500), .Pulse) }
+    if a.path.len() > 0 { sh.every("watch", std.time.millis(1500), .Watch) }
     if a.toast_on { sh.every("toast-${a.beat}", std.time.millis(1900), .ToastOver) }
 }
 

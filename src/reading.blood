@@ -1,0 +1,204 @@
+/// The board in words, for those who read it instead of seeing it: what is where, what leads where, and what the ink means.
+namespace emaki
+
+/// What a block is called: its name, or the first line of its writing.
+pub fn Block.title(b: Block) -> str {
+    if b.name.len() > 0 { return b.name.clone() }
+    if b.what is .Text { title_of(split_lines(b.text)) } else { "" }
+}
+priv fn quoted(b: Block) -> str { let t = b.title(); if t.len() > 0 { "b${b.id} \"$t\"" } else { "b${b.id}" } }
+
+@derive(Copy) pub struct Area { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32 }
+pub fn Area.has(a: Area, x: f32, y: f32) -> bool { x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1 }
+pub fn Area.wider(a: Area, by: f32) -> Area { Area { x0: a.x0 - by, y0: a.y0 - by, x1: a.x1 + by, y1: a.y1 + by } }
+pub fn Area.meets(a: Area, b: Area) -> bool { a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0 }
+pub fn Block.area(b: Block) -> Area { Area { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h } }
+
+/// A line of ink on the board: where it runs, and what it seems to be.
+struct Trace { on: u64, pts: Vec<(f32, f32)>, area: Area, ring: bool, long: f32, color: u64, wide: bool, over: str, head: bool = false, points_at_end: bool = false, points_at_start: bool = false }
+
+priv fn trace(b: Block, s: Stroke) -> Trace {
+    let u = b.unit()
+    let pts: Vec<(f32, f32)> = [(b.x + p.0 * u, b.y + p.1 * u) for p in s.pts]
+    let a = Area { x0: 1000000.0, y0: 1000000.0, x1: -1000000.0, y1: -1000000.0 }
+    let long: f32 = 0.0
+    for i in 0..pts.len() {
+        a = Area { x0: lo(a.x0, pts[i].0), y0: lo(a.y0, pts[i].1), x1: hi(a.x1, pts[i].0), y1: hi(a.y1, pts[i].1) }
+        if i > 0 { long += apart(pts[i - 1], pts[i]) }
+    }
+    let across = apart((a.x0, a.y0), (a.x1, a.y1))
+    // A line that comes back to where it began is a ring.
+    let ring = !s.wide && across > 14.0 && apart(pts[0], pts[pts.len() - 1]) < across * 0.36 && long > across * 1.8
+    Trace { on: b.id, pts, area: a, ring, long, color: s.color, wide: s.wide, over: s.over.clone() }
+}
+priv fn apart(p: (f32, f32), q: (f32, f32)) -> f32 { let (x, y) = (p.0 - q.0, p.1 - q.1); std.f32.sqrt(x * x + y * y) }
+
+/// Short strokes at the end of a long one are the head of an arrow.
+priv fn find_heads(mut ts: Vec<Trace>) {
+    for i in 0..ts.len() {
+        if ts[i].ring || ts[i].wide || ts[i].long > 90.0 { continue }
+        for j in 0..ts.len() {
+            if i == j || ts[j].ring || ts[j].wide || ts[j].head || ts[j].long < ts[i].long * 1.6 { continue }
+            let near = ts[i].area.wider(14.0)
+            let first = ts[j].pts[0]
+            let last = ts[j].pts[ts[j].pts.len() - 1]
+            if near.has(last.0, last.1) { ts[i].head = true; ts[j].points_at_end = true; break }
+            if near.has(first.0, first.1) { ts[i].head = true; ts[j].points_at_start = true; break }
+        }
+    }
+}
+
+priv fn color_name(i: u64) -> str { let n = ["plain", "red", "amber", "green", "blue"]; n[min(i, 4)].clone() }
+
+/// The smallest block a point is on, or the nearest within reach.
+priv fn block_near(b: Board, p: (f32, f32), reach: f32) -> Option<u64> {
+    let best: Option<(f32, u64)> = .None
+    for i in 0..b.blocks.len() {
+        let k = b.blocks[i]
+        if k.what is .Ink { continue }
+        let a = k.area()
+        let dx = hi(hi(a.x0 - p.0, p.0 - a.x1), 0.0)
+        let dy = hi(hi(a.y0 - p.1, p.1 - a.y1), 0.0)
+        let far = std.f32.sqrt(dx * dx + dy * dy)
+        if far > reach { continue }
+        if best is .Some(q) { if far < q.0 { best = .Some((far, i)) } } else { best = .Some((far, i)) }
+    }
+    if best is .Some(q) { .Some(q.1) } else { .None }
+}
+
+priv fn percent(v: f32, from: f32, long: f32) -> str { "${hi(lo((v - from) / hi(long, 1.0) * 100.0 + 0.5, 100.0), 0.0).to_u64()}" }
+/// Where on a block an area is.
+priv fn part_of(k: Block, a: Area) -> str { "${percent(a.x0, k.x, k.w)}–${percent(a.x1, k.x, k.w)}% across and ${percent(a.y0, k.y, k.h)}–${percent(a.y1, k.y, k.h)}% down" }
+priv fn spot_on(k: Block, p: (f32, f32)) -> str { "${percent(p.0, k.x, k.w)}% across, ${percent(p.1, k.y, k.h)}% down" }
+
+priv fn place_name(b: Board, p: (f32, f32), host: u64) -> str {
+    let .Some(i) = block_near(b, p, 44.0) else { return "the bare board" }
+    let k = b.blocks[i]
+    if k.id == host || k.what is .Picture { "${quoted(k)} (${spot_on(k, p)})" } else { quoted(k) }
+}
+
+/// Every line of ink said in words, one to a line.
+pub fn ink_words(b: Board) -> Vec<(u64, str)> {
+    let ts: Vec<Trace> = []
+    for k in b.blocks { for s in k.ink { if s.pts.len() > 0 { ts.push(trace(k, s)) } } }
+    find_heads(mut ts)
+    let out: Vec<(u64, str)> = []
+    let loose: Vec<(u64, u64)> = []
+    for t in ts {
+        if t.head { continue }
+        let host = b.blocks[b.at(t.on) ?? 0]
+        let color = color_name(t.color)
+        if t.wide {
+            if t.over.len() > 0 { out.push((t.on, "highlighted in $color: \"${t.over}\"")) }
+            else { out.push((t.on, "highlighted in $color: ${if host.what is .Ink { "bare board" } else { "the part ${part_of(host, t.area)}" }}")) }
+            continue
+        }
+        if t.ring {
+            // What a ring on the board holds; on a picture, which part of it.
+            let inside: Vec<str> = []
+            for k in b.blocks {
+                if k.what is .Ink || k.id == t.on { continue }
+                if t.area.has(k.x + k.w / 2.0, k.y + k.h / 2.0) { inside.push(quoted(k)) }
+            }
+            if inside.len() > 0 { out.push((t.on, "$color ring around ${std.text.join(inside, ", ")}")) }
+            else if t.over.len() > 0 { out.push((t.on, "$color ring around \"${t.over}\"")) }
+            else if block_near(b, ((t.area.x0 + t.area.x1) / 2.0, (t.area.y0 + t.area.y1) / 2.0), 0.0) is .Some(i) { out.push((t.on, "$color ring on ${quoted(b.blocks[i])}, around the part ${part_of(b.blocks[i], t.area)}")) }
+            else { out.push((t.on, "$color ring around nothing")) }
+            continue
+        }
+        let (p, q) = (t.pts[0], t.pts[t.pts.len() - 1])
+        let (from, to) = (place_name(b, p, t.on), place_name(b, q, t.on))
+        if t.points_at_end || t.points_at_start {
+            out.push((t.on, "$color drawn arrow from ${if t.points_at_start && !t.points_at_end { to.clone() } else { from.clone() }} to ${if t.points_at_start && !t.points_at_end { from } else { to }}"))
+            continue
+        }
+        let (a, z) = (block_near(b, p, 44.0), block_near(b, q, 44.0))
+        if a is .Some(i) { if z is .Some(j) { if i != j { out.push((t.on, "$color line between $from and $to")); continue } } }
+        if t.over.len() > 0 && t.area.y1 - t.area.y0 < 14.0 { out.push((t.on, "$color line at \"${t.over}\"")); continue }
+        let known = false
+        for l in mut loose { if l.0 == t.on { l.1 += 1; known = true } }
+        if !known { loose.push((t.on, 1)) }
+    }
+    for l in loose { out.push((l.0, "${l.1} other mark${if l.1 == 1 { "" } else { "s" }}, a sketch or handwriting: look at the picture to read ${if l.1 == 1 { "it" } else { "them" }}")) }
+    out
+}
+
+/// A number with its unit, if the board has a scale: "2 m" to a step makes 96 points "4 m".
+priv fn measured(v: f32, scale: str) -> str {
+    let n = scale.find(" ") ?? scale.len()
+    let each = std.num.parse_f64(scale[0..n]) ?? 0.0
+    if each <= 0.0 { return "${std.f32.round(v).to_i64()}" }
+    let t = std.f64.round((v / STEP).to_f64() * each * 10.0).to_i64()
+    let sign: str = if t < 0 { "-" } else { "" }
+    let whole = if t < 0 { 0 - t } else { t }
+    if whole % 10 == 0 { "$sign${whole / 10}" } else { "$sign${whole / 10}.${whole % 10}" }
+}
+priv fn unit_of(scale: str) -> str { if (try scale.find(" ")).ok() is .Some(n) { scale[n..scale.len()].clone() } else { "" } }
+
+/// Blocks in the order they are read: rows from the top, each from the left.
+pub fn rows_of(b: Board) -> Vec<Vec<u64>> {
+    let all: Vec<(f32, f32, u64, f32)> = [(k.y + k.h / 2.0, k.x, i, k.h) for (k, i) in with_place(b)]
+    all.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+    let out: Vec<Vec<u64>> = []
+    let from: u64 = 0
+    while from < all.len() {
+        let to = from + 1
+        while to < all.len() && all[to].0 - all[from].0 < hi(lo(all[from].3, all[to].3) * 0.6, 40.0) { to += 1 }
+        let row: Vec<(f32, u64)> = [(all[i].1, all[i].2) for i in from..to]
+        row.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+        out.push([r.1 for r in row])
+        from = to
+    }
+    out
+}
+priv fn with_place(b: Board) -> Vec<(Block, u64)> {
+    let out: Vec<(Block, u64)> = []
+    for i in 0..b.blocks.len() { let k = b.blocks[i]; if !(k.what is .Ink) && !(k.id == MAIN && k.text.trim().len() == 0 && k.ink.len() == 0) { out.push((k.clone(), i)) } }
+    out
+}
+
+/// The whole board as Markdown. Heights must be set in the blocks. `folder` is where its pictures are.
+pub fn outline(b: Board, title: str, folder: str, picked: Vec<u64>) -> str {
+    let out: str = "# Board: ${if title.len() > 0 { title.clone() } else { "untitled" }}\n\n"
+    let unit = unit_of(b.scale)
+    out.push(if b.scale.len() > 0 { "Scale: one step of the dots is ${b.scale}. Places are the top left corner, x to the right, y down, in$unit.\n" }
+        else { "Places are the top left corner in points, x to the right, y down. One step of the dots is 48.\n" })
+    let rows = rows_of(b)
+    if rows.len() > 0 {
+        let lines: Vec<str> = [std.text.join([quoted(b.blocks[i]) for i in r], ", ") for r in rows]
+        out.push("Rows from the top, each from the left:\n")
+        for l in lines { out.push("- $l\n") }
+    }
+    if picked.len() > 0 {
+        let names: Vec<str> = []
+        for id in picked { if b.at(id) is .Some(i) { names.push(quoted(b.blocks[i])) } else { for r in b.arrows { if r.id == id { names.push("a$id") } } } }
+        if names.len() > 0 { out.push("\nThe person has selected: ${std.text.join(names, ", ")}\n") }
+    }
+    let words = ink_words(b)
+    out.push("\n## Blocks\n")
+    for r in rows {
+        for i in r {
+            let k = b.blocks[i]
+            let kind: str = if k.id == MAIN { "the note itself" } else if k.what is .Text { "writing" } else { "picture $folder/${k.file}" }
+            out.push("\n### ${quoted(k)}\n$kind, at ${measured(k.x, b.scale)},${measured(k.y, b.scale)}, ${measured(k.w, b.scale)} wide, ${measured(k.h, b.scale)} high$unit")
+            if k.by.len() > 0 { out.push(", made by ${k.by}") }
+            out.push("\n")
+            for w in words { if w.0 == k.id { out.push("- ink: ${w.1}\n") } }
+            if k.what is .Text { out.push("\n"); for l in split_lines(k.text) { out.push("> $l\n") } }
+        }
+    }
+    let drawn = false
+    for k in b.blocks {
+        if !(k.what is .Ink) { continue }
+        if !drawn { out.push("\n## Drawn on the bare board\n\n"); drawn = true }
+        for w in words { if w.0 == k.id { out.push("- b${k.id}: ${w.1}\n") } }
+    }
+    if b.arrows.len() > 0 {
+        out.push("\n## Arrows\n\n")
+        for r in b.arrows {
+            let (Some(f), Some(t)) = (b.at(r.from), b.at(r.to)) else { continue }
+            out.push("- a${r.id}: ${quoted(b.blocks[f])} -> ${quoted(b.blocks[t])}${if r.label.len() > 0 { ": \"${r.label}\"" } else { "" }}\n")
+        }
+    }
+    out
+}
