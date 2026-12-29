@@ -1,4 +1,7 @@
-* text=auto eol=lf
+# GitHub does not know Blood yet. Without this it leaves the Blood source out and calls the project C.
+# No file is counted for the language bar; Blood is coloured by the nearest rules GitHub has, those of Rust.
+* text=auto eol=lf -linguist-detectable
+*.blood linguist-language=Rust
 *.ttf binary
 *.wav binary
 *.mp4 binary

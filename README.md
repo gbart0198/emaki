@@ -7,6 +7,8 @@
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
+The app is about 6,000 lines of Blood, in [`src/`](src), and one C file of about 500 lines for parts of Windows (sound, pictures, dropped files,
+starting agents, outlines of letters), [`native/emaki_win.c`](native/emaki_win.c). GitHub does not know Blood yet, so it shows no language for this project.
 
 [Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha, for Windows only.
 
