@@ -79,6 +79,28 @@ folder, the project and temporary files. Agents you run yourself have whatever r
 text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl R .`, `v V`, `/ ?`, `zz zt zb ZZ`.
 `j` and `k` go by the rows you see. Copied text is shared with other programs. Not there: macros, marks, named registers, block selection, `:s`.
 
+**Your own keys:** `:keys` opens `keys.vim`, a plain file with lines as in a vimrc. It is read again when you save it and leave insert mode.
+
+```vim
+" how long to wait for the next key
+set timeoutlen=400
+let mapleader = " "
+" only while writing; pause between the two and you get jj
+imap jj <Esc>
+" a command, by the name it has after the colon
+nmap <leader>e :preview<CR>
+" b is the board
+bmap <leader>a :all<CR>
+```
+
+`imap`, `nmap`, `vmap`, `omap` and `map` are for the modes they have in Vim. Maps never set off other maps, so `inoremap` and its
+like mean the same here. `<Cmd>name<CR>` runs a command without leaving insert mode. Not there: `<expr>`, Alt keys, scripts.
+Put comments on lines of their own.
+
+`:keybinds` shows every key, yours first; search it by word, key or mode. Rest the pointer on the name of the mode at the bottom left for
+the keys of that mode, or on a button of the board's bar for its key. The tools of the board are commands too (`:pointer`, `:writing`,
+`:marker`, `:highlighter`, `:eraser`, `:arrow`), so `bmap q :marker<CR>` puts the marker on `q`.
+
 ## Working on it
 
 ```sh
@@ -93,6 +115,7 @@ sh release.sh                   # the same as a zip in release/, signed when SIG
 |---|---|
 | `src/vim.blood`, `src/text.blood` | the editor: keys in, text out; wrapping and looks of Markdown while writing |
 | `src/page.blood` | the rendered page (parsed by Blood's `md`) |
+| `src/keys.blood` | your own keys: reading `keys.vim`, finding a map |
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |

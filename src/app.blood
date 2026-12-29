@@ -21,13 +21,15 @@ pub enum Msg {
     /// Time to look after an agent at work, and after files others may have changed.
     Pulse
     Watch
+    /// No further key came in time.
+    KeysOver
     ToastOver
 }
 
 /// What the main loop does for it.
-pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, FullScreen, Quit }
+pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, FullScreen, Quit }
 
-@derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model }
+@derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model, Binds }
 
 pub struct Launch { pub list: List = .Commands, pub query: str = "", pub sel: u64 = 0, pub top: u64 = 0, pub found: Vec<Entry> = [] }
 
@@ -63,6 +65,18 @@ pub struct App {
     /// For taking a picture of the board: no bar, no pointer, and a number on every block.
     pub still: bool = false
     pub later: Vec<Msg> = []
+    /// The person's own keys, and the file they are in.
+    pub keys: Keys = Keys {}
+    pub keys_path: str = ""
+    /// Keys that may be the start of a map, held back until that is clear. `waits` goes up with each.
+    pub waiting: Vec<Key> = []
+    pub waits: u64 = 0
+    /// What a map still has to do, when it waits for another note or for the clipboard.
+    pub todo: Vec<Step> = []
+    pub pasting: bool = false
+    /// What the pointer rests on: 1 the name of the mode, from 2 on the buttons of the board's bar. `tip` keeps the last one.
+    pub hover: u64 = 0
+    pub tip: u64 = 0
     /// The search line while it is being typed.
     pub search: Option<str> = .None
     priv search_from: Pos = Pos {}
@@ -185,16 +199,35 @@ pub fn App.follow_page(mut a: App) {
 pub fn App.refit(mut a: App) {
     let g = a.place()
     a.ed.cols = g.cols
-    if a.desk.shown { if a.desk.board.at(a.desk.open) is .Some(i) { a.ed.cols = max(8, ((a.desk.board.blocks[i].w - PAD_X * 2.0) / (17.0 * a.advance)).to_u64()) } }
+    a.ed.margin = (g.text_x - 2.0) / g.cell
+    if a.desk.shown { if a.desk.board.at(a.desk.open) is .Some(i) { a.ed.cols = max(8, ((a.desk.board.blocks[i].w - PAD_X * 2.0) / (17.0 * a.advance)).to_u64()); a.ed.margin = (PAD_X - 6.0) / (17.0 * a.advance) } }
     a.ed.half = max(3, (g.view_h / (60.0 * a.zoom)).to_u64())
     a.ed.lay()
 }
 
 pub fn App.say(mut a: App, s: str) { a.toast = s.clone(); a.toast_on = true }
 
+/// Which mode the keys are in, also while one of them waits.
+pub fn App.mode_now(a: App) -> u8 { if a.desk.shown && !a.desk.writing { 'b' } else { match a.ed.mode { .Insert => 'i', .Normal => 'n', _ => 'v' } } }
+/// What it is called at the bottom.
+pub fn App.mode_label(a: App) -> str {
+    if a.desk.shown && !a.desk.writing { return "board · ${["pointer", "writing", "marker", "highlighter", "eraser", "arrow"][a.tool_at()]}" }
+    match a.ed.mode { .Normal => "normal", .Insert => "insert", .Visual => "select", .VisualLine => "select lines" }
+}
+pub fn App.tool_at(a: App) -> u64 { match a.desk.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5 } }
+/// What a point of the window rests on, as `hover` counts.
+pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
+    if a.desk.shown {
+        let (bx, by, cell) = a.bar_place()
+        if y >= by && y <= by + BAR_H && x >= bx + 6.0 && x < bx + 6.0 + cell * BAR_CELLS.to_f32() { return 2 + min(((x - bx - 6.0) / cell).to_u64(), BAR_CELLS - 1) }
+    }
+    let there = a.search is .None && (a.desk.shown || !(a.split && a.w < 760.0))
+    if there && y > a.h - FOOT && y <= a.h && x >= 0.0 && x < 36.0 + width(a.mode_label()).to_f32() * 12.5 * a.advance { 1 } else { 0 }
+}
+
 /// Whether a command is what is on now.
 pub fn App.is_on(a: App, c: Cmd) -> bool {
-    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
 }
 
 /// Another note takes the place of this one.
@@ -241,7 +274,7 @@ pub fn App.list(mut a: App, list: List) {
     // The sound there is now is the one to start from.
     if list is .Sounds { a.launch.sel = a.sound }
 }
-pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), _ => [] }
+pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), _ => [] }
     let q = a.launch.query.trim().clone()
     let who = harnesses()[a.harness].0.clone()
     let n = a.desk.picked.len()
@@ -290,6 +323,10 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Night => a.theme = .Night
         .Bigger => a.resize(lo(a.zoom + 0.1, 2.0))
         .Smaller => a.resize(hi(a.zoom - 0.1, 0.7))
+        .Nothing => {}
+        .Keybinds => { a.list(.Binds); return }
+        .UseTool(i) => { if !a.desk.shown { a.flip() }; a.take_tool(match i { 1 => .Write, 2 => .Marker, 3 => .Highlighter, 4 => .Eraser, 5 => .Connect, _ => .Pick }) }
+        .Keys => { a.stop_writing(); if a.path != a.keys_path { a.busy = true; a.out.push(.Save); a.out.push(.Keys); let p = a.keys_path.clone(); a.out.push(.Load(p)) } }
         .Task => { a.ed.toggle_task(); a.follow(.None) }
         .Date => { let d = a.today.clone(); a.ed.type_text(d); a.follow(.None) }
         .CopyAll => { a.settle_open(); let t = a.whole_text(); a.out.push(.Copy(t)); a.say("Copied") }
@@ -373,6 +410,20 @@ priv fn shortcut(k: Key, shift: bool) -> Option<Cmd> {
     else if c == '=' || c == '+' { .Some(.Bigger) } else if c == '-' { .Some(.Smaller) } else if c == K_ENTER { .Some(.Task) } else { .None }
 }
 
+/// Which maps count now; 0 for none: in the launcher, the search line, and where a command waits for a letter, as after f.
+priv fn App.key_mode(a: App) -> u8 {
+    if a.open || a.search is .Some(_) { return 0 }
+    if a.desk.shown && !a.desk.writing { return 'b' }
+    match a.ed.mode { .Insert => 'i', .Visual | .VisualLine => if a.ed.pend != 0 { 0 } else { 'v' }, .Normal => if a.ed.pend != 0 { 0 } else if a.ed.op != 0 { 'o' } else { 'n' } }
+}
+/// What waits to be written, to show it meanwhile.
+pub fn App.held_back(a: App) -> str {
+    let s = ""
+    if a.waiting.len() > 0 && a.key_mode() == 'i' { for k in a.waiting { if !k.ctrl && k.ch >= 32 && (k.ch < 0xF700 || k.ch > 0xF8FF) && k.ch != K_DEL { s = "$s${char_str(k.ch)}" } } }
+    s
+}
+
+/// A key from the person: it sounds, and then goes through their own maps.
 priv fn App.key(mut a: App, k: Key, shift: bool) {
     a.beat += 1
     a.blinks = 0
@@ -383,11 +434,56 @@ priv fn App.key(mut a: App, k: Key, shift: bool) {
         a.held = code
         a.out.push(.Tap(tap_of(k.ch)))
     }
+    // Chords with Shift, and keys without a map, go straight on.
+    if a.keys.maps.len() == 0 || (k.ctrl && shift) { a.play_waiting(true); a.act(k, shift); return }
+    a.waiting.push(k)
+    a.waits += 1
+    a.play_waiting(false)
+}
+
+/// Does what the waiting keys come to. When `over`, nothing more is waited for.
+pub fn App.play_waiting(mut a: App, over: bool) {
+    while a.waiting.len() > 0 && a.todo.len() == 0 {
+        // Another note is on its way: the rest is for that one.
+        if a.busy { for k in a.waiting.clone() { a.later.push(.Key { k, shift: false, alt: false }) }; a.waiting = []; return }
+        let mode = a.key_mode()
+        // In a count, 0 is a digit.
+        let found = if mode == 0 || (mode != 'i' && a.waiting[0] == Key { ch: '0' } && a.ed.count > 0) { Match {} } else { a.keys.find(mode, a.waiting) }
+        if found.more && !over { return }
+        if found.used == 0 {
+            let k = a.waiting[0]
+            a.waiting.drop_front(1)
+            a.act(k, false)
+            // Space was let go of while it waited.
+            if a.held == 0 { a.desk.space = false }
+            continue
+        }
+        a.waiting.drop_front(found.used)
+        a.todo = found.steps.clone()
+        a.pasting = false
+        a.play_steps()
+    }
+}
+/// Goes on with a map, until it has to wait itself. What was typed meanwhile comes after it.
+pub fn App.play_steps(mut a: App) {
+    while a.todo.len() > 0 && !a.busy && !a.pasting {
+        let s = a.todo[0]
+        a.todo.drop_front(1)
+        match s {
+            .Press(k) => a.act(k, false)
+            .Run(c) => { if !(a.ed.mode is .Insert) { a.ed.clear_pending() }; a.run(c) }
+        }
+    }
+    if a.held == 0 { a.desk.space = false }
+}
+
+/// What a key does when no map is in the way.
+priv fn App.act(mut a: App, k: Key, shift: bool) {
     if k.ctrl && (k.ch == 'k' || (k.ch == 'p' && shift)) {
         if a.open && a.launch.list is .Commands { a.open = false } else { a.start_launch(true) }
         return
     }
-    if k.ctrl && k.ch == 'v' { a.out.push(.Paste); return }
+    if k.ctrl && k.ch == 'v' { a.pasting = true; a.out.push(.Paste); return }
     if a.open {
         // Ctrl N and Ctrl P walk the list.
         if !(k.ctrl && (k.ch == 'n' || k.ch == 'j' || k.ch == 'p' || k.ch == 'u' || k.ch == 'w')) {
@@ -443,7 +539,7 @@ priv fn App.launch_key(mut a: App, k: Key) {
     if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) { a.open = false; return }
     if k.ch == K_BS && a.launch.query.len() == 0 { a.open = false; return }
     if k.ch == K_ENTER {
-        if a.launch.sel < n { let c = a.launch.found[a.launch.sel].cmd; a.open = false; a.run(c) }
+        if a.launch.sel < n { let c = a.launch.found[a.launch.sel].cmd; if c is .Nothing { return }; a.open = false; a.run(c) }
         return
     }
     let step: i64 = if k.ch == K_DOWN || k.ch == K_TAB || (k.ctrl && k.ch == 'n') || (k.ctrl && k.ch == 'j') { 1 } else if k.ch == K_UP || (k.ctrl && k.ch == 'p') { -1 } else { 0 }
@@ -542,6 +638,8 @@ pub fn App.point_in_text(mut a: App, x: f32, y: f32, clicks: u32) {
 
 pub fn App.update(mut a: App, move m: Msg) {
     if a.busy && m is .Key { .. } | .Typed(_) | .Down { .. } { a.later.push(move m); return }
+    // What was typed before a click or in the last moment before leaving counts first.
+    if m is .Down { .. } | .KeysOver { a.play_waiting(true) }
     match move m {
         .Key { k, shift, alt } => { if !alt { a.key(k, shift) } }
         .Typed(s) => { for c in s.chars() { if c >= 32 { a.key(Key { ch: c }, false) } } }
@@ -549,10 +647,11 @@ pub fn App.update(mut a: App, move m: Msg) {
         .Down { x, y, clicks, button, shift } => {
             if a.open {
                 let (lx, ly, lw) = a.launch_place()
-                if a.entry_at(x, y) is .Some(i) { let c = a.launch.found[i].cmd; a.open = false; a.run(c) }
+                if a.entry_at(x, y) is .Some(i) { let c = a.launch.found[i].cmd; if !(c is .Nothing) { a.open = false; a.run(c) } }
                 else if x < lx || x > lx + lw || y < ly || y > ly + FIELD_H + 12.0 + ENTRY_H * min(SHOWN, max(1, a.launch.found.len())).to_f32() { a.open = false }
                 return
             }
+            if button == 0 && a.hovered(x, y) == 1 { a.hover = 0; a.list(.Binds); return }
             if a.on_card(x, y) {
                 // The cross in its corner closes it.
                 if x > a.w - 64.0 && y < 60.0 { a.agent.said_on = false }
@@ -569,6 +668,8 @@ pub fn App.update(mut a: App, move m: Msg) {
             a.point_in_text(x, y, clicks)
         }
         .Move { x, y } => {
+            a.hover = if a.open || a.is_dragging() { 0 } else { a.hovered(x, y) }
+            if a.hover > 0 { a.tip = a.hover }
             if a.open { if a.entry_at(x, y) is .Some(i) { a.launch.sel = i } }
             else if a.desk.shown && !a.dragging { a.desk_move(x, y) }
             else if a.dragging {
@@ -597,11 +698,12 @@ pub fn App.update(mut a: App, move m: Msg) {
             a.w = w
             a.h = h
             if focused != a.focused { a.focused = focused; a.beat += 1; a.blinks = 0; a.lit = true; a.held = 0; if !focused { a.desk_lift(); a.desk.space = false; a.dragging = false; a.out.push(.Save) } }
+            if !focused { a.play_waiting(true) }
             if resized { a.refit(); a.follow(.None) }
         }
         .Reveal => { if a.desk.fresh.len() > 0 { let _ = (try a.desk.fresh.remove(0)).ok() } }
         .Pulse => a.agent.time += 1
-        .Watch => {}
+        .Watch | .KeysOver => {}
         .Blink => { a.blinks += 1; a.lit = !a.lit || a.blinks >= REST }
         .Autosave => a.out.push(.Save)
         .ToastOver => a.toast_on = false

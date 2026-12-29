@@ -140,10 +140,10 @@ test "lists go on" {
 }
 
 test "rows of long lines" {
-    let w = wrap("aaaa bbbb cccc", .Text, 9)
+    let w = wrap("aaaa bbbb cccc", .Text, 9, 8.0)
     assert w.len() == 2
     assert w[0].to == 10
-    let l = wrap("- aaaa bbbb cccc", .List, 9)
+    let l = wrap("- aaaa bbbb cccc", .List, 9, 8.0)
     assert l[1].x == 2
     let e = Editor.of("aaaa bbbb cccc\nx")
     e.cols = 9
@@ -154,7 +154,7 @@ test "rows of long lines" {
     assert show(e) == "aaaa bbbb cccc/|x"
     e.keys("k")
     assert show(e) == "aaaa bbbb c|ccc/x"
-    assert wrap("", .Text, 9).len() == 1
+    assert wrap("", .Text, 9, 8.0).len() == 1
 }
 
 test "looks" {

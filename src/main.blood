@@ -75,6 +75,15 @@ priv fn keep_aside(file: str, folder: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.copy_file(file, "$folder/board-other-$n.json")).ok() is .Some(_)
 }
 
+priv fn when_changed(path: str) -> i64 needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)).ok() is .Some(t) { t.modified.ns } else { 0 } }
+/// Reads the person's keys. What is wrong in them is said; the rest works.
+priv fn take_keys(mut a: App, again: bool) needs { std.sys.Fs } {
+    a.play_waiting(true)
+    a.keys = read_keys(std.sys.Fs.read_text(a.keys_path) ?? "")
+    let n = a.keys.wrong.len()
+    if n > 0 { a.say("Your keys, ${a.keys.wrong[0]}${if n > 1 { " (and ${n - 1} more)" } else { "" }}") } else if again { a.say("Your keys are set") }
+}
+
 priv fn load(mut a: App, path: str, mut on_disk: Disk) needs { std.sys.Fs } {
     // A note that could not be saved stays open.
     if a.unsaved() { return }
@@ -285,6 +294,9 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let a = App.new()
     let disk = Disk {}
     if (try { std.json.decode<Settings>(std.sys.Fs.read_text(conf)?)? }).ok() is .Some(s) { a.apply_settings(s) }
+    a.keys_path = if trial { "$dir/keys.vim" } else { "$home/keys.vim" }
+    let keyed = when_changed(a.keys_path)
+    take_keys(mut a, false)
     if still {
         load(mut a, args[1], mut disk)
         if a.path.len() == 0 { return 3 }
@@ -425,7 +437,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                         play_tap(voice, t, a.volume, mut seed)
                     }
                 }
-                .Save => save(mut a, dir, mut disk)
+                .Save => { save(mut a, dir, mut disk); if a.path == a.keys_path { polled = 0 } }
                 .Copy(s) => { let _ = r.with_window(ui.app.MAIN) { w => let _ = w.clipboard_write(s) }; clip = s }
                 .Paste => {
                     // A picture or files on the clipboard go on the board.
@@ -458,7 +470,11 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     // What was typed meanwhile arrives.
                     drawn = (std.u64.MAX, 0, 0)
                     a.busy = false
+                    a.play_steps()
+                    let some = a.later.len() > 0
                     for q in move std.mem.replace(mut a.later, []) { a.update(move q) }
+                    // The keys that waited have long been let go.
+                    if some { a.update(.Released) }
                 }
                 .Delete => {
                     if a.path.len() > 0 {
@@ -476,6 +492,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                 }
                 .Folder => Native.open(dir.replace("/", "\\"))
                 .Open(url) => if url.starts_with("https://") || url.starts_with("http://") { Native.open(url) }
+                .Keys => { if !(std.sys.Fs.exists(a.keys_path) ?? false) { let _ = (try { if !trial { std.sys.Fs.make_dir_all(home)? }; std.sys.write_text(a.keys_path, keys_template())? }).ok() } }
                 .Settings => {
                     let _ = (try { if !trial { std.sys.Fs.make_dir_all(home)? }; std.sys.write_text(conf, std.json.encode(a.settings()))? }).ok()
                 }
@@ -538,6 +555,8 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             }
             r.invalidate(ui.app.MAIN)
         }
+        // A map goes on once the clipboard has been read.
+        if a.pasting { a.pasting = false; if a.todo.len() > 0 { a.play_steps(); r.wake_now() }; a.play_waiting(false) }
         if a.focused && !was_focused && !trial {
             // What was copied in another program is what p puts down.
             let _ = r.with_window(ui.app.MAIN) { w => if w.clipboard_read() is .Some(s) { if s != clip { a.ed.take_clip(s); clip = s } } }
@@ -580,6 +599,11 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                             if text != disk.text || new is .Some(_) { a.changed_outside(text, new); disk = Disk { text, board }; a.saved = a.ed.rev; a.desk.saved = a.desk.rev; r.invalidate(ui.app.MAIN) }
                         }
                     }
+                }
+                // The person's own keys, once a change to them is finished.
+                if !(a.path == a.keys_path && a.ed.mode is .Insert) {
+                    let t = when_changed(a.keys_path)
+                    if t != keyed { keyed = t; take_keys(mut a, true); r.invalidate(ui.app.MAIN) }
                 }
                 // Then the calls, which now find the board as it is.
                 for c in take_calls(calls, Native.pid()) {
@@ -659,6 +683,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     }
     if live { let _ = (try std.sys.Fs.remove("$calls/open/${Native.pid()}.json")).ok() }
     if still { return 0 }
+    a.play_waiting(true)
     save(mut a, dir, mut disk)
     if a.unsaved() && !trial {
         // The usual place refused. The words go where settings go, rather than nowhere.
@@ -679,6 +704,7 @@ priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
     // A new name starts the time again: at every key, and at every change of the text.
     if a.focused && a.blinks < REST { sh.every("blink-${a.beat}", std.time.millis(560), .Blink) }
+    if a.waiting.len() > 0 { sh.every("keys-${a.waits}", std.time.millis(a.keys.wait.to_i64()), .KeysOver) }
     if a.unsaved() { sh.every("save-${a.ed.rev}", std.time.millis(900), .Autosave) }
     if a.desk.fresh.len() > 0 { sh.every("reveal-${a.desk.fresh.len()}", std.time.millis(150), .Reveal) }
     if a.agent.on { sh.every("agent", std.time.millis(500), .Pulse) }

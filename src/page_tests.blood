@@ -21,8 +21,14 @@ test "letters find commands" {
     assert find_commands("pap")[0].cmd == .Paper
     assert find_commands("newn")[0].cmd == .NewNote
     assert find_commands("12")[0].cmd == .Line(12)
-    assert find_commands("").len() == 34
+    assert find_commands("").len() == 42
     assert find_commands("zzzz").len() == 0
     let e = find_commands("theme n")[0].hits.clone()
     assert e.len() == 6
+}
+
+test "a word longer than the line is cut" {
+    let long = "a".repeat(200)
+    let p = page_of("- $long\n\n`$long`\n\nx **$long**$long y\n\n| $long | b |\n|---|---|\n| c | $long |")
+    for w in p.words { assert w.x >= 0.0 && w.x + w.w <= 401.0 }
 }

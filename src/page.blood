@@ -136,8 +136,30 @@ priv fn Builder.natural(mut b: Builder, ps: Vec<Piece>, size: f32) -> f32 {
     w
 }
 
+/// A word longer than a whole line is cut into parts that fit, each on its own line.
+priv fn Builder.cut_long(mut b: Builder, ps: Vec<Piece>, room: f32) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for p in ps {
+        let w = b.meter.width(p.text, p.size, p.face) + (if p.code { 6.0 } else { 0.0 })
+        if w <= room || room < p.size { out.push(p.clone()); continue }
+        // By the letters' usual width, with a little to spare: no two letters are as wide.
+        let count: u64 = 0
+        for _ in p.text.chars() { count += 1 }
+        let n = max(1, (count.to_f32() * room / w * 0.92).to_u64())
+        let i: u64 = 0
+        while i < p.text.len() {
+            let j = i
+            for _ in 0..n { j = next_at(p.text, j) }
+            out.push(Piece { text: p.text[i..j].clone(), space: p.space && i == 0, last: p.last || j < p.text.len(), ..p.clone() })
+            i = j
+        }
+    }
+    out
+}
+
 /// Sets pieces in lines from `x` to `right`, and moves down past them.
-priv fn Builder.flow(mut b: Builder, ps: Vec<Piece>, x: f32, right: f32, size: f32, lh: f32, align: md.Align) {
+priv fn Builder.flow(mut b: Builder, all: Vec<Piece>, x: f32, right: f32, size: f32, lh: f32, align: md.Align) {
+    let ps = b.cut_long(all, right - x)
     let at = x
     let first_word = b.page.words.len()
     let line_start = first_word
@@ -149,6 +171,8 @@ priv fn Builder.flow(mut b: Builder, ps: Vec<Piece>, x: f32, right: f32, size: f
         while j < ps.len() && !ps[j].space && !ps[j - 1].last { j += 1 }
         let w: f32 = 0.0
         for k in i..j { w += b.meter.width(ps[k].text, ps[k].size, ps[k].face) + (if ps[k].code { 6.0 } else { 0.0 }) }
+        // Together longer than a line, they part after all.
+        if w > right - x && j > i + 1 { j = i + 1; w = b.meter.width(ps[i].text, ps[i].size, ps[i].face) + (if ps[i].code { 6.0 } else { 0.0 }) }
         let gap = if fresh || !ps[i].space { 0.0 } else { size * 0.26 }
         if !fresh && at + gap + w > right { b.finish_line(line_start, at, x, right, align); b.y += lh; at = x; gap = 0.0; line_start = b.page.words.len() }
         at += gap
@@ -230,11 +254,12 @@ priv fn Builder.code(mut b: Builder, text: str) {
     let (x, right) = (b.x, b.right)
     b.page.marks.push(Mark { x, y: top, w: right - x, h: 0.0, tone: .Panel, radius: 8.0 })
     let cell = b.meter.width("0000000000", size, MONO) / 10.0
-    let cols = max(4, ((right - x - 32.0) / cell).to_u64())
+    // wrap counts in cells of usual size, of which fewer fit than of code.
+    let cols = max(4, ((right - x - 32.0) / cell * size_of(.Code).0 / 17.0).to_u64())
     b.y += 14.0
     let body = if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
     for l in split_lines(body) {
-        for r in wrap(l, .Code, cols) {
+        for r in wrap(l, .Code, cols, 0.0) {
             if r.to > r.from {
                 let y = b.y + (lh - size * 1.3) / 2.0
                 b.page.words.push(Word { text: l[r.from..r.to].clone(), x: x + 16.0 + r.x.to_f32() * cell, y, w: right - x, size, face: MONO, tone: .Text })

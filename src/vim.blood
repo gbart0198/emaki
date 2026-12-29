@@ -66,11 +66,14 @@ pub struct Editor {
     pub query: str = ""
     pub back: bool = false
     pub cols: u64 = 72
+    /// How far the signs of a heading may hang to the left, in cells of usual size.
+    pub margin: f32 = 8.0
     /// Lines in half a page.
     pub half: u64 = 12
     pub boxes: Vec<LineBox> = []
     priv boxed_rev: u64 = 0xffff_ffff_ffff
     priv boxed_cols: u64 = 0
+    priv boxed_margin: f32 = 0.0
 }
 
 pub fn Editor.of(text: str) -> Editor {
@@ -85,10 +88,11 @@ pub fn Editor.is_empty(e: Editor) -> bool { e.lines.len() == 1 && e.lines[0].len
 
 /// Rows and kinds again, if the text or the width changed.
 pub fn Editor.lay(mut e: Editor) {
-    if e.boxed_rev == e.rev && e.boxed_cols == e.cols { return }
-    e.boxes = boxes_of(e.lines, e.cols)
+    if e.boxed_rev == e.rev && e.boxed_cols == e.cols && e.boxed_margin == e.margin { return }
+    e.boxes = boxes_of(e.lines, e.cols, e.margin)
     e.boxed_rev = e.rev
     e.boxed_cols = e.cols
+    e.boxed_margin = e.margin
 }
 
 pub fn Editor.idle(e: Editor) -> bool { e.mode is .Normal && e.op == 0 && e.pend == 0 && e.count == 0 }
@@ -679,7 +683,7 @@ priv fn Editor.reach(e: Editor, m: Move) -> Stretch {
     Stretch { a, b }
 }
 
-priv fn Editor.clear_pending(mut e: Editor) { e.op = 0; e.op_count = 0; e.count = 0; e.pend = 0 }
+pub fn Editor.clear_pending(mut e: Editor) { e.op = 0; e.op_count = 0; e.count = 0; e.pend = 0 }
 
 priv fn Editor.go(mut e: Editor, m: Move, vertical: bool) {
     if e.op != 0 {

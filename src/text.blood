@@ -110,11 +110,11 @@ pub fn size_of(k: Kind) -> (f32, f32) {
 @derive(Copy, Eq) pub struct Row { pub from: u64, pub to: u64, pub x: i64 = 0 }
 
 /// The rows of one line. A long line breaks after a space, and goes on under the text of its list item.
-pub fn wrap(s: str, k: Kind, cols: u64) -> Vec<Row> {
+pub fn wrap(s: str, k: Kind, cols: u64, margin: f32) -> Vec<Row> {
     let (size, _) = size_of(k)
     let room = max(8, (cols.to_f32() * 17.0 / size).to_u64())
     let hang: u64 = match k { .List | .Quote => min(marker_len(s), room / 2), .Code => min(indent_of(s) + 2, room / 2), _ => 0 }
-    let first: i64 = match k { .Heading(n) => 0 - min(n.to_u64() + 1, 4).to_i64(), _ => 0 }
+    let first: i64 = match k { .Heading(n) => 0 - min(min(n.to_u64() + 1, 4), (hi(margin, 0.0) * 17.0 / size).to_u64()).to_i64(), _ => 0 }
     let out: Vec<Row> = []
     let from: u64 = 0
     let x = first
@@ -167,14 +167,14 @@ pub fn byte_at(s: str, r: Row, x: i64) -> u64 {
 pub struct LineBox { pub kind: Kind, pub y: f32, pub h: f32, pub rows: Vec<Row> }
 
 /// Every line's kind, rows and place from the top.
-pub fn boxes_of(lines: Vec<str>, cols: u64) -> Vec<LineBox> {
+pub fn boxes_of(lines: Vec<str>, cols: u64, margin: f32) -> Vec<LineBox> {
     let out: Vec<LineBox> = Vec.with_capacity(lines.len())
     let y: f32 = 0.0
     let code = false
     for l in lines {
         let kind = kind_of(l, code)
         if kind is .Fence { code = !code }
-        let rows = wrap(l, kind, cols)
+        let rows = wrap(l, kind, cols, margin)
         let (_, row) = size_of(kind)
         let h = rows.len().to_f32() * row
         out.push(LineBox { kind, y, h, rows: move rows })

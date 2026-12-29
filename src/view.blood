@@ -27,7 +27,8 @@ priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let m = e.mods
     match move e.kind {
         .Down { button, clicks } => if button is .Right { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left { 0 } else { 1 }, shift: m.shift }) }
-        .Move => if a.open || a.is_dragging() { .Send(.Move { x: e.x, y: e.y }) } else { .Pass }
+        .Leave => if a.hover > 0 { .Send(.Move { x: -1.0, y: -1.0 }) } else { .Pass }
+        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover { .Send(.Move { x: e.x, y: e.y }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Lift)
         .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl: m.cmd, shift: m.shift })
         .Text { text } => .Send(.Typed(text))
@@ -42,7 +43,7 @@ priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
                 .Char { ch } => if m.cmd && !m.opt { if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch } } else { 0 }
                 _ => 0
             }
-            if key is .F { n } { return if n == 11 { .Send(.Key { k: Key { ch: 0xF70B }, shift: false, alt: false }) } else { .Pass } }
+            if key is .F { n } { return if n >= 1 && n <= 12 && !m.opt { .Send(.Key { k: Key { ch: f_key(n.to_u32()), ctrl: m.cmd }, shift: m.shift, alt: false }) } else { .Pass } }
             if plain == 0 { return .Pass }
             .Send(.Key { k: Key { ch: plain, ctrl: m.cmd }, shift: m.shift, alt: m.opt })
         }
@@ -96,6 +97,7 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
         at(mut v, "foot", ui.Rect.new(0.0, a.h - FOOT, a.w, FOOT), ui.Style {}) { mut v => if !a.still { draw_foot(mut v, a, g, c, toast) } }
         if away > 0.004 && !a.still { draw_bar(mut v, a, c, away) }
         draw_agent(mut v, a, c)
+        if !a.still { draw_tip(mut v, a, c) }
         if open > 0.004 { draw_launch(mut v, a, c, open) }
         draw_film(mut v, a, c)
     }
@@ -161,10 +163,14 @@ priv fn draw_text(mut v: ui.View<Msg>, a: App, g: Sheet, c: Inks, caret: Caret) 
         }
     }
     let cap = lo(caret.row * 0.80, 34.0 * z)
-    let (px, py) = (text_x + caret.x, top + caret.y + (caret.row - cap) / 2.0)
+    // Letters that may become a map already show, and the caret stands behind them.
+    let held = a.held_back()
+    let held_size = size_of(e.boxes[e.cur.line].kind).0 * z
+    let held_w = width(held).to_f32() * held_size * a.advance
+    let (px, py) = (text_x + caret.x + held_w, top + caret.y + (caret.row - cap) / 2.0)
     let ca: f32 = (if a.focused { caret.a } else { 0.35 }) * (if e.mode is .Insert { 1.0 } else { 0.55 })
     block(mut v, px, py, caret.w, cap, c.accent.with_alpha(ca), if e.mode is .Insert { 1.0 } else { 3.0 })
-    if e.is_empty() {
+    if e.is_empty() && held.len() == 0 {
         ink(mut v, if e.mode is .Insert { "Write something." } else { "Press i to write, : for commands." }, text_x + 8.0 + (if e.mode is .Insert { 0.0 } else { one }), top + (30.0 - 17.0 * 1.3) / 2.0 * z, 17.0 * z, MONO_ITALIC, c.faint)
     }
     // The text.
@@ -205,6 +211,12 @@ priv fn draw_text(mut v: ui.View<Msg>, a: App, g: Sheet, c: Inks, caret: Caret) 
                 if k.strike { block(mut v, text_x + from_x.to_f32() * cell, y + size * 0.72 * z, (x - from_x).to_f32() * cell, 1.0, col, 0.0) }
             }
         }
+    }
+    if held.len() > 0 {
+        let hx = text_x + caret.x
+        // Within a line they lie over what follows for that moment.
+        if e.cur.col < e.lines[e.cur.line].len() { block(mut v, hx, top + caret.y + 1.0, held_w, caret.row - 2.0, if a.desk.shown { c.panel } else { c.bg }, 0.0) }
+        ink(mut v, held, hx, top + caret.y + (caret.row - held_size * 1.3) / 2.0, held_size, MONO, c.text)
     }
 }
 
@@ -259,13 +271,12 @@ priv fn draw_foot(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, toast: f32) {
     }
     if a.split && narrow && !a.desk.shown { return }
     if a.desk.shown && !a.desk.writing {
-        ink(mut v, "board", 24.0, y, 12.5, MONO, c.muted)
+        ink(mut v, a.mode_label(), 24.0, y, 12.5, MONO, if a.hover == 1 { c.accent } else { c.muted })
         let far = "${(a.desk.zoom * 100.0 + 0.5).to_u64()}%"
         ink(mut v, far, a.w - 24.0 - width(far).to_f32() * 12.5 * a.advance, y, 12.5, MONO, c.faint)
         return
     }
-    let mode: str = match a.ed.mode { .Normal => "normal", .Insert => "insert", .Visual => "select", .VisualLine => "select lines" }
-    ink(mut v, mode, 24.0, y, 12.5, MONO, if a.ed.mode is .Insert { c.faint } else { c.muted })
+    ink(mut v, a.mode_label(), 24.0, y, 12.5, MONO, if a.hover == 1 { c.accent } else if a.ed.mode is .Insert { c.faint } else { c.muted })
     let count = if a.words == 1 { "1 word" } else { "${a.words} words" }
     let count_w = width(count).to_f32() * 12.5 * a.advance
     ink(mut v, count, end - 24.0 - count_w, y, 12.5, MONO, c.faint)
@@ -306,7 +317,7 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
         let query = l.query.clone()
         while query.len() > 0 && v.measure_text(query, big) > w - tx - 30.0 { let i = min(next_at(query, 0) + 3, query.len()); query = query[query.floor_char_boundary(i)..query.len()].clone() }
         let qw = v.measure_text(query, big)
-        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else if l.list is .Naming { "What is it called?" } else if l.list is .Scaling { "1 m, 2 tiles, 10 s…" } else if l.list is .Asking { "What should ${harnesses()[a.harness].0} do?" } else if l.list is .Harness { "Who should answer?" } else if l.list is .Model { "Which model?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
+        if l.query.len() == 0 { ink(mut v, if l.list is .Commands { "What would you like to do?" } else if l.list is .Sounds { "How should typing sound?" } else if l.list is .Naming { "What is it called?" } else if l.list is .Scaling { "1 m, 2 tiles, 10 s…" } else if l.list is .Asking { "What should ${harnesses()[a.harness].0} do?" } else if l.list is .Harness { "Who should answer?" } else if l.list is .Binds { "Which key? Try a word, a key or a mode" } else if l.list is .Model { "Which model?" } else { "Find a note" }, tx + 5.0, 16.0, 17.0, ui.FACE_REGULAR, c.faint) }
         else { ink(mut v, query, tx, 16.0, 17.0, ui.FACE_REGULAR, c.text) }
         block(mut v, tx + qw + 1.0, 17.0, 2.0, 22.0, c.accent.with_alpha(if a.lit { 1.0 } else { 0.0 }), 1.0)
         if l.found.len() == 0 { ink(mut v, if l.list is .Commands { "No command like that" } else if l.list is .Asking { "It sees this board and what you chose on it" } else { "Nothing like that" }, 22.0, FIELD_H + 16.0, 14.5, ui.FACE_REGULAR, c.muted) }
@@ -323,10 +334,12 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
             let al = come * edge
             let dy = (1.0 - come) * 8.0
             let f = ui.Font.sized(14.5, ui.FACE_REGULAR)
-            let hint_w = if e.hint.len() > 0 { v.measure_text(e.hint, ui.Font.sized(12.0, ui.FACE_REGULAR)) } else { 0.0 }
-            let title = fitted(mut v, e.title, f, w - 60.0 - hint_w)
-            ink(mut v, title, 22.0, ey + 10.0 + dy, 14.5, ui.FACE_REGULAR, (if i == l.sel { c.text } else { ui.Color.mix_srgb(c.text, c.muted, 0.35) }).with_alpha(al))
-            if a.is_on(e.cmd) { block(mut v, 22.0 + v.measure_text(title, f) + 10.0, ey + 18.0 + dy, 5.0, 5.0, c.accent.with_alpha(al), 2.5) }
+            let hint_w = if e.hint.len() > 0 { if l.list is .Binds { caps(mut v, e.hint, 0.0, 0.0, c, 0.0, false) } else { v.measure_text(e.hint, ui.Font.sized(12.0, ui.FACE_REGULAR)) } } else { 0.0 }
+            let left: f32 = if l.list is .Binds { if w < 460.0 { 22.0 } else { 150.0 } } else { 22.0 }
+            if left > 22.0 { ink(mut v, e.tag, 22.0, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, (if e.tag.ends_with("yours") { c.accent } else { c.faint }).with_alpha(al)) }
+            let title = fitted(mut v, e.title, f, w - 38.0 - left - hint_w)
+            ink(mut v, title, left, ey + 10.0 + dy, 14.5, ui.FACE_REGULAR, (if i == l.sel { c.text } else { ui.Color.mix_srgb(c.text, c.muted, 0.35) }).with_alpha(al))
+            if a.is_on(e.cmd) { block(mut v, left + v.measure_text(title, f) + 10.0, ey + 18.0 + dy, 5.0, 5.0, c.accent.with_alpha(al), 2.5) }
             // The letters that were typed, underlined.
             for h in e.hits {
                 if h >= title.len() || !title.is_char_boundary(h) { continue }
@@ -335,7 +348,8 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
                 let to = v.measure_text(title[0..end], f)
                 block(mut v, 22.0 + from, ey + 29.0 + dy, to - from, 1.5, c.accent.with_alpha(al), 0.75)
             }
-            if e.hint.len() > 0 { ink(mut v, e.hint, w - 22.0 - hint_w, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, c.muted.with_alpha(al)) }
+            if l.list is .Binds { let _ = caps(mut v, e.hint, w - 20.0 - hint_w, ey + 9.0 + dy, c, al, true) }
+            else if e.hint.len() > 0 { ink(mut v, e.hint, w - 22.0 - hint_w, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, c.muted.with_alpha(al)) }
         }
     }
 }
@@ -345,4 +359,78 @@ priv fn fitted(mut v: ui.View<Msg>, s: str, f: ui.Font, room: f32) -> str {
     if v.measure_text(s, f) <= room { return s.clone() }
     let n = s.floor_char_boundary(min(s.len(), (room / 7.5).to_u64()))
     "${s[0..n].trim()}…"
+}
+
+/// Keys drawn as keys, from `x` on; answers how wide they are. With `draw` false it only measures.
+priv fn caps(mut v: ui.View<Msg>, keys: str, x: f32, y: f32, c: Inks, al: f32, draw: bool) -> f32 {
+    let at = x
+    let f = ui.Font.sized(12.0, MONO)
+    for way in keys.split(", ") {
+        for k in way.split(" ") {
+            if k.len() == 0 { continue }
+            // Very long ones end in dots.
+            if at - x > 170.0 { if draw { ink(mut v, "…", at + 2.0, y + 1.0, 12.0, MONO, c.muted.with_alpha(al)) }; return at - x + 14.0 }
+            let k = if k.len() > 14 { "${k[0..k.floor_char_boundary(13)]}…" } else { k.clone() }
+            let w = hi(v.measure_text(k, f) + 12.0, 22.0)
+            if draw {
+                block(mut v, at, y, w, 22.0, c.text.with_alpha(0.16 * al), 5.0)
+                block(mut v, at + 1.0, y + 1.0, w - 2.0, 19.0, ui.Color.mix_srgb(c.panel, c.bg, 0.35).with_alpha(al), 4.0)
+                ink(mut v, k, at + (w - v.measure_text(k, f)) / 2.0, y + 2.5, 12.0, MONO, c.text.with_alpha(al))
+            }
+            at += w + 3.0
+        }
+        at += 5.0
+    }
+    hi(at - x - 8.0, 0.0)
+}
+
+/// What the pointer rests on explains itself: the keys of this mode, or one button of the bar.
+priv fn draw_tip(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let on = v.spring("tip", if a.hover > 0 && !a.open { 1.0 } else { 0.0 }, motion.SNAP)
+    if on < 0.01 || a.tip == 0 { return }
+    let al = ui.clamp01(on)
+    let light = c.bg.r > 0.5
+    let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.8 } else { 0.05 })
+    let look = ui.Style { bg: .Some(face), radius: 12.0, border_w: 1.0, border: .Some(c.text.with_alpha(0.09)), shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: if light { 0.15 } else { 0.4 }, opacity: al, group_opacity: true, scale: 0.97 + 0.03 * on, anchor_x: 0.0, anchor_y: 1.0 }
+    if a.tip >= 2 {
+        if !a.desk.shown { return }
+        let (bx, by, cell) = a.bar_place()
+        let i = a.tip - 2
+        let names = ["Pointer", "Writing", "Marker", "Highlighter", "Eraser", "Arrow"]
+        let (name, keys) = if i < 6 { (names[i].clone(), a.keys_of_tool(i)) } else if i == 6 { ("Add a picture", "") } else { ("Colour", "c") }
+        let f = ui.Font.sized(13.0, ui.FACE_REGULAR)
+        let nw = v.measure_text(name, f)
+        let kw = if keys.len() > 0 { caps(mut v, keys, 0.0, 0.0, c, 0.0, false) + 12.0 } else { 0.0 }
+        let w = nw + kw + 28.0
+        let x = hi(lo(bx + 6.0 + (i.to_f32() + 0.5) * cell - w / 2.0, a.w - w - 8.0), 8.0)
+        at(mut v, "tip", ui.Rect.new(x, by - 48.0 + (1.0 - on) * 6.0, w, 38.0), look) { mut v =>
+            ink(mut v, name, 14.0, 9.0, 13.0, ui.FACE_REGULAR, c.text)
+            if keys.len() > 0 { let _ = caps(mut v, keys, 14.0 + nw + 12.0, 8.0, c, 1.0, true) }
+        }
+        return
+    }
+    let all = a.keys.binds(.Some(a.mode_now()))
+    // The most useful ones, as many as there is room for.
+    let n = min(min(all.len(), 13), (hi(a.h - 150.0, 60.0) / 29.0).to_u64())
+    let w = lo(390.0, a.w - 24.0)
+    let h = 46.0 + n.to_f32() * 29.0 + 36.0
+    at(mut v, "tip", ui.Rect.new(12.0, a.h - FOOT - h - 2.0 + (1.0 - on) * 8.0, w, h), look) { mut v =>
+        ink(mut v, a.mode_label(), 18.0, 13.0, 13.0, MONO_BOLD, c.accent)
+        for i in 0..n {
+            let b = all[i]
+            let y = 44.0 + i.to_f32() * 29.0
+            let come = ui.clamp01(on * 1.8 - i.to_f32() * 0.05)
+            let kw = caps(mut v, b.keys, 0.0, 0.0, c, 0.0, false)
+            let title = fitted(mut v, b.what, ui.Font.sized(13.5, ui.FACE_REGULAR), w - 48.0 - kw)
+            ink(mut v, title, 18.0, y + 1.0, 13.5, ui.FACE_REGULAR, (if b.own { c.accent } else { c.text }).with_alpha(come))
+            let _ = caps(mut v, b.keys, w - 18.0 - kw, y, c, come, true)
+        }
+        ink(mut v, "Click for all keybinds", 18.0, h - 29.0, 12.0, ui.FACE_REGULAR, c.muted)
+    }
+}
+/// The keys that take a tool, the person's own first.
+priv fn App.keys_of_tool(a: App, i: u64) -> str {
+    let out = ""
+    for b in a.keys.binds(.Some('b')) { if b.cmd == Cmd.UseTool(i) { out = if out.len() > 0 { "$out, ${b.keys}" } else { b.keys.clone() } } }
+    out
 }

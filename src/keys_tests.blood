@@ -1,0 +1,188 @@
+namespace emaki
+
+fn with(keys: str) -> App { let a = App.new(); a.keys = read_keys(keys); assert a.keys.wrong.len() == 0; a }
+fn late(mut a: App) { a.update(.KeysOver) }
+
+test "jj leaves writing, but only quickly" {
+    let a = with("imap jj <Esc>")
+    play_keys(mut a, "hajj")
+    assert a.ed.mode is .Normal
+    assert a.ed.text() == "ha"
+    let b = with("inoremap jj <Esc>")
+    play_keys(mut b, "haj")
+    assert b.ed.text() == "ha"
+    assert b.held_back() == "j"
+    late(mut b)
+    assert b.ed.text() == "haj"
+    play_keys(mut b, "j")
+    late(mut b)
+    assert b.ed.text() == "hajj"
+    assert b.ed.mode is .Insert
+    // Any other key settles it at once.
+    play_keys(mut b, "ja j<cr>")
+    assert b.ed.text() == "hajjja j\n"
+    // Three: the first two count.
+    play_keys(mut b, "xjjj")
+    assert b.ed.text() == "hajjja j\nx"
+}
+
+test "leaving writing with jj leaves nothing to undo or repeat" {
+    let a = with("imap jj <Esc>")
+    play_keys(mut a, "onejjodeuxjj.")
+    assert a.ed.text() == "one\ndeux\ndeux"
+    let rev = a.ed.rev
+    play_keys(mut a, "ijj")
+    assert a.ed.rev == rev
+    play_keys(mut a, "uu")
+    assert a.ed.text() == "one"
+}
+
+test "a map is only for its mode" {
+    let a = with("imap jj <Esc>\nnmap H ^\nvmap H $$\nomap H 0\nbmap H :paper<CR>")
+    play_keys(mut a, "  HjH<esc>")
+    assert a.ed.text() == "  HjH"
+    play_keys(mut a, "H")
+    assert a.ed.cur.col == 2
+    play_keys(mut a, "vHd")
+    assert a.ed.text() == "  "
+    play_keys(mut a, "Aab<esc>dH")
+    assert a.ed.text() == "b"
+    // After f a letter is a letter, and the launcher is not touched.
+    play_keys(mut a, "ccaHb<esc>0fH")
+    assert a.ed.cur.col == 1
+    play_keys(mut a, ":H")
+    assert a.launch.query == "H"
+    play_keys(mut a, "<esc>")
+    assert !(a.theme is .Paper)
+    play_keys(mut a, "<c- >H")
+    assert a.theme is .Paper
+}
+
+test "commands, leader and counts" {
+    let a = with("let mapleader = \" \"\nnmap <leader>e :preview<CR>\nnmap <Space>w :w<CR>\nimap <C-l> <Cmd>focus<CR>\nnmap <F5> :3<CR>\nnmap 0 ^\nnmap gz G")
+    play_keys(mut a, "a<cr>b<cr>c<cr>d<c-l>")
+    assert a.focus
+    assert a.ed.mode is .Insert
+    play_keys(mut a, "<esc> e")
+    assert a.split
+    a.update(.Key { k: Key { ch: f_key(5) }, shift: false, alt: false })
+    assert a.ed.cur.line == 2
+    // g may be gz, and is still gg.
+    play_keys(mut a, "gg")
+    assert a.ed.cur.line == 0
+    play_keys(mut a, "gz")
+    assert a.ed.cur.line == 3
+    play_keys(mut a, "O<esc>10ix<esc>")
+    assert a.ed.count == 0
+}
+
+test "the longer map wins when it comes" {
+    let a = with("imap ,a one\nimap ,ab two")
+    play_keys(mut a, ",ab,a")
+    late(mut a)
+    assert a.ed.text() == "twoone"
+    // A key held back is not lost to a click or another window.
+    play_keys(mut a, ",")
+    a.update(.Size { w: 1060.0, h: 720.0, focused: false })
+    assert a.ed.text() == "twoone,"
+}
+
+test "a space held back on the board does not stay down" {
+    let a = with("bmap <Space>a :all<CR>")
+    play_keys(mut a, "<esc><c- > ")
+    late(mut a)
+    assert !a.desk.space
+}
+
+test "what is wrong is said, the rest works" {
+    let k = read_keys("\" fine\nimap jj <Esc>\nnmap q :nonsense<CR>\nnmap <foo> x\nhello\nnmap x\nset number\nnmap <expr> j gj\nset timeoutlen=250\n")
+    assert k.maps.len() == 1
+    assert k.wait == 250
+    assert k.wrong.len() == 6
+    assert k.wrong[0] == "line 3: there is no command \"nonsense\""
+    let t = read_keys(keys_template())
+    assert t.wrong.len() == 0
+    assert t.maps.len() == 1
+    // Later lines count over earlier ones, and < alone is a key.
+    let two = read_keys("nmap << x\nnmap << y\nmap <C-W> <Nop>")
+    assert two.maps.len() == 4
+}
+
+test "tools of the board are commands, and keys can be given to them" {
+    let a = with("bmap q :marker<CR>\nnmap <Space>a :arrow<CR>\nbmap v <Nop>")
+    play_keys(mut a, "<esc><c- >q")
+    assert a.desk.tool is .Marker
+    assert a.mode_label() == "board · marker"
+    play_keys(mut a, "v")
+    assert a.desk.tool is .Marker
+    play_keys(mut a, "1<c- > a")
+    assert a.desk.shown
+    assert a.desk.tool is .Connect
+}
+
+test "all keys can be seen and searched" {
+    let a = with("imap jj <Esc>\nbmap v :marker<CR>\nnmap <Space>e :preview<CR>")
+    play_keys(mut a, "<esc>:keybinds<cr>")
+    assert a.open
+    assert a.launch.found[0].hint == "jj"
+    assert a.launch.found[0].title == "Stop writing"
+    assert a.launch.found[2].hint == "Space e"
+    // Nothing happens to a key that is only shown.
+    play_keys(mut a, "<cr>")
+    assert a.open
+    play_keys(mut a, "pointer")
+    assert a.launch.found[0].hint == "1"
+    play_keys(mut a, "<cr>")
+    assert a.desk.shown
+}
+
+test "the name of the mode answers to the pointer" {
+    let a = with("imap jj <Esc>")
+    a.update(.Move { x: 30.0, y: a.h - 20.0 })
+    assert a.hover == 1
+    a.update(.Move { x: 300.0, y: 200.0 })
+    assert a.hover == 0
+    a.update(.Down { x: 30.0, y: a.h - 20.0, clicks: 1 })
+    assert a.open
+}
+
+test "signs of headings stay on the block" {
+    let a = with("")
+    play_keys(mut a, "<esc><c- >")
+    a.new_text(0.0, 0.0, CARD_W)
+    for s in ["# a", "## a", "### a", "#### a", "###### a"] {
+        a.ed.type_text(s)
+        let b = a.ed.boxes[a.ed.boxes.len() - 1]
+        assert b.rows[0].x.to_f32() * size_of(b.kind).0 * a.advance + PAD_X >= 0.0
+        a.ed.type_text("\n")
+    }
+}
+
+test "a map waits for another note, and for the clipboard" {
+    let a = with("nmap Q :new<CR>ab<Esc>\nimap ab no\nnmap P i<C-v>!<Esc>")
+    play_keys(mut a, "x<esc>Q")
+    assert a.busy
+    assert a.todo.len() == 3
+    // As the window does it.
+    a.show("", "", .None)
+    a.busy = false
+    a.play_steps()
+    assert a.ed.text() == "ab"
+    play_keys(mut a, "P")
+    assert a.ed.mode is .Insert
+    a.paste("--")
+    a.pasting = false
+    a.play_steps()
+    assert a.ed.mode is .Normal
+    assert a.ed.text() == "a--!b"
+}
+
+test "a command from a map uses up counts and operators" {
+    let a = with("nmap Q :focus<CR>\nomap Q :focus<CR>\nnmap h :paper<CR>")
+    assert read_keys("let mapleader = \"x<bogus>\"").wrong.len() == 1
+    play_keys(mut a, "abcdef<esc>03Qx")
+    assert a.ed.text() == "bcdef"
+    play_keys(mut a, "dQw")
+    assert a.ed.text() == "bcdef"
+    for b in a.keys.binds(.Some('n')) { if b.what == "Left, down, up, right" { assert b.keys == "j k l" } }
+}

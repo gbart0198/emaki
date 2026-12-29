@@ -1,0 +1,310 @@
+/// Keys of one's own, written the way Vim writes them, each for one mode. Reading the file and finding a map; app.blood plays them.
+namespace emaki
+
+/// What a map does: keys as if they were pressed, or a command.
+@derive(Copy) pub enum Step { Press(Key), Run(Cmd) }
+
+/// `mode` is n, i, v, o (after an operator) or b (the board).
+pub struct KeyMap { pub mode: u8, pub keys: Vec<Key>, pub steps: Vec<Step> }
+
+pub struct Keys {
+    pub maps: Vec<KeyMap> = []
+    /// How long a key that may be the start of something longer is held back, in milliseconds.
+    pub wait: u64 = 400
+    /// What could not be read, with its line.
+    pub wrong: Vec<str> = []
+}
+
+/// What the keys pressed so far come to.
+pub struct Match { pub steps: Vec<Step> = [], pub used: u64 = 0, pub more: bool = false }
+
+priv fn starts(all: Vec<Key>, with: Vec<Key>) -> bool {
+    if with.len() > all.len() { return false }
+    for i in 0..with.len() { if all[i] != with[i] { return false } }
+    true
+}
+
+/// The longest map at the start of `pressed`, and whether a longer one could still come.
+pub fn Keys.find(k: Keys, mode: u8, pressed: Vec<Key>) -> Match {
+    let out = Match {}
+    for m in k.maps {
+        if m.mode != mode { continue }
+        if m.keys.len() > pressed.len() { if starts(m.keys, pressed) { out.more = true } }
+        else if m.keys.len() > out.used && starts(pressed, m.keys) { out.used = m.keys.len(); out.steps = m.steps.clone() }
+    }
+    out
+}
+
+
+priv fn in_small(s: str) -> str { let out = ""; for c in s.chars() { std.text.push_char(mut out, std.text.lower_char(c)) }; out }
+
+/// The key of a name such as esc, c-w or f5; 0 for none.
+priv fn named(name: str) -> Key {
+    let low = in_small(name)
+    if low.len() > 2 && low.starts_with("c-") {
+        let k = named(low[2..low.len()].clone())
+        if k.ctrl { return Key { ch: 0 } }
+        if k.ch != 0 { return Key { ch: k.ch, ctrl: true } }
+        return if next_at(low, 2) == low.len() { Key { ch: char_at(low, 2), ctrl: true } } else { Key { ch: 0 } }
+    }
+    for n in [("esc", K_ESC), ("cr", K_ENTER), ("enter", K_ENTER), ("return", K_ENTER), ("tab", K_TAB), ("space", 32u32), ("bs", K_BS), ("backspace", K_BS), ("del", K_DEL), ("delete", K_DEL),
+        ("left", K_LEFT), ("right", K_RIGHT), ("up", K_UP), ("down", K_DOWN), ("home", K_HOME), ("end", K_END), ("pageup", K_PGUP), ("pagedown", K_PGDN), ("lt", 60u32), ("bar", 124u32), ("bslash", 92u32)] {
+        if n.0 == low { return Key { ch: n.1 } }
+    }
+    if low.starts_with("f") { let n = std.num.parse_u64(low[1..low.len()]) ?? 0; if n >= 1 && n <= 12 { return Key { ch: f_key(n.to_u32()) } } }
+    Key { ch: 0 }
+}
+/// F11 keeps the number it always had; the others stay clear of the arrows.
+pub fn f_key(n: u32) -> u32 { if n == 11 { 0xF70B } else { 0xF710 + n } }
+
+/// One key as it is written at `i`, and where the next begins. A `<` that opens no name is itself.
+priv struct Read { key: Key = Key { ch: 0 }, name: str = "", next: u64 = 0 }
+priv fn read_key(s: str, i: u64) -> Read {
+    let plain = Read { key: Key { ch: char_at(s, i) }, next: next_at(s, i) }
+    if s.byte(i) != '<' { return plain }
+    // The > itself may be the key of a chord.
+    let .Some(end) = (try s.find_from(">", i + 1)).ok() else { return plain }
+    let name = s[i + 1..end].clone()
+    if name.len() == 0 || name.contains(" ") || name.contains("<") { return plain }
+    Read { key: named(name), name: in_small(name), next: end + 1 }
+}
+
+priv struct Written { steps: Vec<Step> = [], wrong: str = "" }
+
+/// Reads keys as they are written; with `mode` also the commands among them.
+priv fn read_steps(s: str, leader: Vec<Key>, mode: u8) -> Written {
+    let out = Written {}
+    let i: u64 = 0
+    let escaped = false
+    while i < s.len() {
+        let r = read_key(s, i)
+        // :name<CR> where that would open the commands, and <Cmd>name<CR> anywhere.
+        let colon = r.key.ch == ':' && !r.key.ctrl && (escaped || (mode != 0 && mode != 'i' && out.steps.len() == 0))
+        if mode != 0 && (colon || r.name == "cmd") {
+            let j = r.next
+            let end: Option<u64> = .None
+            while j < s.len() { let q = read_key(s, j); if q.key.ch == K_ENTER { end = .Some(j); i = q.next; break }; j = q.next }
+            if end is .Some(e) {
+                let name = s[r.next..e].trim().clone()
+                if in_small(name).starts_with("<c-u>") { name = name[5..name.len()].trim().clone() }
+                match command_named(name) { .Some(c) => out.steps.push(.Run(c)), .None => { out.wrong = "there is no command \"$name\""; return out } }
+                escaped = true
+                continue
+            }
+            if r.name == "cmd" { out.wrong = "<Cmd> needs a <CR> after the command"; return out }
+        }
+        if r.name == "leader" { for k in leader { out.steps.push(.Press(k)) } }
+        else if r.name == "nop" {}
+        else if r.key.ch == 0 { out.wrong = "there is no key <${r.name}>"; return out }
+        else { out.steps.push(.Press(r.key)) }
+        escaped = r.key.ch == K_ESC
+        i = r.next
+    }
+    out
+}
+priv fn only_keys(steps: Vec<Step>) -> Vec<Key> { let out: Vec<Key> = []; for s in steps { if s is .Press(k) { out.push(k) } }; out }
+
+/// Which modes a word such as inoremap is for. Maps never set off other maps, so imap and inoremap are the same here.
+priv fn modes_of(word: str) -> str {
+    for m in [("i", "imap inoremap ino im"), ("n", "nmap nnoremap nn nno nm"), ("v", "vmap vnoremap vn vno vm xmap xnoremap xn xno xm"), ("o", "omap onoremap ono om"), ("b", "bmap bnoremap"), ("nvo", "map noremap no")] {
+        for w in m.1.split(" ") { if w == word { return m.0.clone() } }
+    }
+    ""
+}
+
+/// The first word of `s`, and the rest.
+priv fn word_of(s: str) -> (str, str) {
+    let t = s.trim()
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) != ' ' && t.byte(i) != '\t' { i += 1 }
+    (t[0..i].clone(), t[i..t.len()].trim().clone())
+}
+
+pub fn read_keys(text: str) -> Keys {
+    let k = Keys {}
+    let leader: Vec<Key> = [Key { ch: 92 }]
+    let at: u64 = 0
+    for l in split_lines(text.replace("\r", "")) {
+        at += 1
+        let line = l.trim().clone()
+        if line.len() == 0 || line.starts_with("\"") { continue }
+        let (first, rest) = word_of(line)
+        let modes = modes_of(first)
+        if modes.len() > 0 {
+            let (lhs, rhs) = word_of(rest)
+            let odd = false
+            while lhs.starts_with("<") {
+                let low = in_small(lhs)
+                if low == "<expr>" { odd = true }
+                if low != "<silent>" && low != "<buffer>" && low != "<nowait>" && low != "<unique>" && low != "<expr>" { break }
+                let next = word_of(rhs)
+                lhs = next.0.clone()
+                rhs = next.1.clone()
+            }
+            if odd { k.wrong.push("line $at: <expr> is not known here"); continue }
+            if lhs.len() == 0 || rhs.len() == 0 { k.wrong.push("line $at: needs the keys and what they do"); continue }
+            let from = read_steps(lhs, leader, 0)
+            if from.wrong.len() > 0 { k.wrong.push("line $at: ${from.wrong}"); continue }
+            let keys = only_keys(from.steps)
+            if keys.len() == 0 { k.wrong.push("line $at: needs the keys and what they do"); continue }
+            for mode in std.bytes.of_str(modes) {
+                let to = read_steps(rhs, leader, mode)
+                if to.wrong.len() > 0 { k.wrong.push("line $at: ${to.wrong}"); break }
+                // The last word counts.
+                k.maps.retain { m => m.mode != mode || m.keys != keys }
+                k.maps.push(KeyMap { mode, keys: keys.clone(), steps: to.steps.clone() })
+            }
+        } else if first == "set" {
+            let p = rest.replace(" ", "").split("=")
+            let n = if p.len() == 2 { std.num.parse_u64(p[1]) ?? 0 } else { 0 }
+            if (p[0] == "timeoutlen" || p[0] == "tm") && n > 0 { k.wait = min(5000, max(50, n)) } else { k.wrong.push("line $at: only set timeoutlen=400 is known here") }
+        } else if first == "let" && (rest.starts_with("mapleader") || rest.starts_with("g:mapleader")) {
+            let q = rest.replace("'", "\"").split("\"")
+            let as_read = read_steps(if q.len() >= 3 { q[1].replace("\\<", "<").replace("\\\\", "\\") } else { "" }, [], 0)
+            let keys = if as_read.wrong.len() == 0 { only_keys(as_read.steps) } else { [] }
+            if keys.len() > 0 { leader = keys } else { k.wrong.push("line $at: write it as let mapleader = \" \"") }
+        } else { k.wrong.push("line $at: \"$first\" is not known here") }
+    }
+    k
+}
+
+/// The file as it is made the first time.
+pub fn keys_template() -> str {
+    let out = "\" Your keys, one to a line, as in Vim: mode, keys, what they do.
+\" They work once this is saved and you are back in normal mode.
+\"
+\"   imap   while writing
+\"   nmap   normal mode
+\"   vmap   with text selected
+\"   omap   after d, c, y
+\"   bmap   on the board
+\"   map    normal, selected, and after d, c, y
+\"
+\" Special keys: <Esc> <CR> <Tab> <Space> <BS> <Del> <Up> <F5>
+\" <C-w> <leader>, and <Nop> for nothing. A map never sets off
+\" another map, so imap and inoremap are the same.
+
+\" How long to wait for the next key, in milliseconds.
+\" Pause longer between the two, and jj is just jj.
+set timeoutlen=400
+let mapleader = \" \"
+
+\" jj leaves writing.
+imap jj <Esc>
+
+\" Some to try: take away the quote at the start of the line.
+\" nmap <leader>e :preview<CR>
+\" nmap <leader>f :focus<CR>
+\" bmap q :marker<CR>
+\" nmap H ^
+\" nmap L $$
+\" bmap <leader>a :all<CR>
+
+\" Commands. Write :name<CR>, or <Cmd>name<CR> while writing.
+\" :12<CR> goes to line 12.
+"
+    for c in commands() {
+        let names = c.3.split(" ")
+        let name = names[names.len() - 1].clone()
+        while name.len() < 9 { name = "$name " }
+        out = "$out\"   $name ${c.1}\n"
+    }
+    out
+}
+
+// Showing them
+
+/// A key as people call it.
+priv fn key_name(k: Key) -> str {
+    let c = k.ch
+    let s: str = if c == K_ESC { "Esc" } else if c == K_ENTER { "Enter" } else if c == K_TAB { "Tab" } else if c == ' ' { "Space" } else if c == K_BS { "Backspace" } else if c == K_DEL { "Del" }
+        else if c == K_LEFT { "←" } else if c == K_RIGHT { "→" } else if c == K_UP { "↑" } else if c == K_DOWN { "↓" } else if c == K_HOME { "Home" } else if c == K_END { "End" } else if c == K_PGUP { "PgUp" } else if c == K_PGDN { "PgDn" }
+        else if c == 0xF70B { "F11" } else if c > 0xF710 && c <= 0xF71C { "F${c - 0xF710}" } else if k.ctrl && c >= 'a' && c <= 'z' { char_str(c - 32) } else { char_str(c) }
+    if k.ctrl { "Ctrl $s" } else { s }
+}
+/// Letters stand together, as they are typed; named keys apart.
+pub fn keys_name(keys: Vec<Key>) -> str {
+    let out = ""
+    let long = true
+    for k in keys {
+        let n = key_name(k)
+        let one = next_at(n, 0) == n.len()
+        out = if out.len() == 0 || (one && !long) { "$out$n" } else { "$out $n" }
+        long = !one
+    }
+    out
+}
+
+/// A key and what it does. `keys` has other ways after a comma, and keys pressed together or in turn after a space.
+pub struct Bind { pub mode: u8, pub keys: str, pub what: str, pub cmd: Cmd = .Nothing, pub own: bool = false }
+
+pub fn mode_name(mode: u8) -> str { if mode == 'n' { "normal" } else if mode == 'i' { "insert" } else if mode == 'v' { "select" } else if mode == 'o' { "after d c y" } else if mode == 'b' { "board" } else { "anywhere" } }
+
+/// The keys there are from the start, the most useful of each mode first.
+priv fn built_in() -> Vec<Bind> {
+    let all: Vec<(u8, str, str, Cmd)> = [
+        ('b', "1, v", "Pointer", .UseTool(0)), ('b', "2, t", "Writing", .UseTool(1)), ('b', "3, m", "Marker", .UseTool(2)), ('b', "4, n", "Highlighter", .UseTool(3)), ('b', "5, e", "Eraser", .UseTool(4)), ('b', "6, a", "Arrow", .UseTool(5)),
+        ('b', "c", "Next colour", .Nothing), ('b', "i, Enter", "Write in the chosen block", .Nothing), ('b', "o", "Write under the chosen block", .Nothing), ('b', "h j k l", "Choose the next block", .Nothing), ('b', "H J K L", "Move the chosen blocks", .Nothing),
+        ('b', "u, Ctrl R", "Undo, redo", .Nothing), ('b', "x", "Delete", .Nothing), ('b', "0, z", "See everything", .SeeAll), ('b', "r", "Name a block, label an arrow", .Name), ('b', "Ctrl D", "Duplicate", .Nothing), ('b', "Ctrl A", "Choose all", .Nothing), ('b', "+, -", "Closer, further away", .Nothing), ('b', "Esc", "Back to the pointer", .Nothing),
+        ('n', "i, a", "Write before, after the cursor", .Nothing), ('n', "o, O", "Write on a new line below, above", .Nothing), ('n', "h j k l", "Left, down, up, right", .Nothing), ('n', "w, b, e", "By words", .Nothing), ('n', "0, $$", "Start, end of the line", .Nothing), ('n', "gg, G", "Start, end of the note", .Nothing),
+        ('n', "d, c, y", "Delete, change, copy: then where to", .Nothing), ('n', "dd, cc, yy", "The same for the whole line", .Nothing), ('n', "p, P", "Put it after, before", .Nothing), ('n', "u, Ctrl R", "Undo, redo", .Nothing), ('n', "v, V", "Select letters, lines", .Nothing), ('n', "/, n, N", "Search, next, last", .Nothing), ('n', ".", "Do it again", .Nothing), ('n', ":", "Commands", .Nothing),
+        ('n', "x, r, ~", "Delete, replace a letter, its case", .Nothing), ('n', "f, t", "To a letter on the line", .Nothing), ('n', "{, }", "By paragraphs", .Nothing), ('n', "Ctrl D, Ctrl U", "Half a page down, up", .Nothing), ('n', ">>, <<", "Indent more, less", .Nothing), ('n', "J", "Join lines", .Nothing), ('n', "zz, zt, zb", "Line to the middle, top, bottom", .Nothing),
+        ('i', "Esc", "Stop writing", .Nothing), ('i', "Tab", "Indent, or a deeper list", .Nothing), ('i', "Ctrl W", "Delete the last word", .Nothing), ('i', "Ctrl U", "Delete to the start of the line", .Nothing), ('i', "Ctrl V", "Paste", .Nothing),
+        ('v', "d, c, y", "Delete, change, copy", .Nothing), ('v', ">, <", "Indent more, less", .Nothing), ('v', "~, u, U", "Swap, lower, upper case", .Nothing), ('v', "iw, ip, i\"", "The word, paragraph, quote", .Nothing), ('v', "Esc", "Stop selecting", .Nothing),
+        ('o', "iw, aw", "The word, with its space", .Nothing), ('o', "ip, ap", "The paragraph", .Nothing), ('o', "i\", i(", "Inside quotes, brackets", .Nothing),
+    ]
+    [Bind { mode: b.0, keys: b.1.clone(), what: b.2.clone(), cmd: b.3 } for b in all]
+}
+
+/// All keys, the person's own first. With `mode` only those that work in it.
+pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
+    let out: Vec<Bind> = []
+    for m in k.maps {
+        if mode is .Some(q) { if m.mode != q { continue } }
+        // Keys in a row are told as keys, commands by what they do.
+        let parts: Vec<str> = []
+        let row: Vec<Key> = []
+        for s in m.steps { match s {
+            .Press(k) => row.push(k)
+            .Run(c) => { if row.len() > 0 { parts.push(keys_name(row)); row = [] }; parts.push(title_of_command(c)) }
+        } }
+        if row.len() > 0 { parts.push(keys_name(row)) }
+        let what = std.text.join(parts, ", then ")
+        let cmd: Cmd = .Nothing
+        if m.steps.len() == 0 { what = "Nothing" }
+        else if m.steps.len() == 1 && m.steps[0] is .Run(c) { cmd = c }
+        else if parts.len() == 1 {
+            what = "Same as ${parts[0]}"
+            for b in built_in() { if b.mode == m.mode && b.keys == parts[0] { what = b.what.clone(); cmd = b.cmd } }
+        }
+        out.push(Bind { mode: m.mode, keys: keys_name(m.keys), what, cmd, own: true })
+    }
+    let mine = out.len()
+    for b in built_in() {
+        if mode is .Some(q) { if b.mode != q { continue } }
+        // A key that was given something else to do is not shown for what it did.
+        let left: Vec<str> = []
+        for p in b.keys.split(", ") {
+            let taken = false
+            for i in 0..mine { if out[i].mode == b.mode && out[i].keys == p { taken = true } }
+            // Of keys that belong together, such as h j k l, those left over.
+            let some: Vec<str> = []
+            for one in p.split(" ") { let gone = false; if !p.starts_with("Ctrl") { for i in 0..mine { if out[i].mode == b.mode && out[i].keys == one { gone = true } } }; if !gone { some.push(one.clone()) } }
+            if !taken && some.len() > 0 { left.push(std.text.join(some, " ")) }
+        }
+        if left.len() > 0 { out.push(Bind { mode: b.mode, keys: std.text.join(left, ", "), what: b.what.clone(), cmd: b.cmd }) }
+    }
+    if mode is .None { for c in commands() { if c.2.starts_with("Ctrl") || c.2.starts_with("F1") { out.push(Bind { mode: 0, keys: c.2.clone(), what: c.1.clone(), cmd: c.0 }) } } }
+    out
+}
+
+/// For the list: those with all the words in what they do, their keys or their mode.
+pub fn Keys.find_binds(k: Keys, query: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let q = query.trim()
+    for b in k.binds(.None) {
+        let tag = if b.own { "${mode_name(b.mode)} · yours" } else { mode_name(b.mode) }
+        if q.len() == 0 || b.keys.contains(q) || has_words("$tag ${b.keys} ${b.what}", q) { out.push(Entry { cmd: b.cmd, title: b.what.clone(), hint: b.keys.clone(), tag }) }
+    }
+    out
+}
