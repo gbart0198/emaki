@@ -2,7 +2,9 @@
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
 
-Start `dist/Calm Notes.exe` (the `fonts` folder stays beside it), or give it a file: `"Calm Notes.exe" some.md`.
+[Watch the teaser](film/teaser.mp4) (51 seconds, with sound). Early days: Windows only, and there is no download yet, so [build it](#working-on-it) first.
+
+Then start `dist/Calm Notes.exe` (the `fonts` and `sounds` folders stay beside it), or give it a file: `"Calm Notes.exe" some.md`.
 Notes are plain `.md` files in `Documents/Calm Notes`, saved by themselves a moment after you stop typing.
 
 | Keys | |
