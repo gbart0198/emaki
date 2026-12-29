@@ -1,5 +1,11 @@
 # Emaki
 
+[![A level written in Emaki in under a minute: dialogue, reference pictures, arrows, and an agent that draws the map](film/launch.webp)](film/launch.mp4)
+
+**[Watch it with sound](film/launch.mp4)** (53 seconds): one level, from its first line of dialogue to a map.
+
+<sub>The agent and the arrows between blocks are being tested on the [`agents`](https://github.com/gbart0198/emaki/tree/agents) branch and are not in `main` yet.</sub>
+
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
 A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
