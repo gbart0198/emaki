@@ -28,7 +28,7 @@ pub enum Msg {
 }
 
 /// What the main loop does for it.
-pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Models, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, Told, PickSaveDir, Name { path: str }, FullScreen, Quit }
+pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Models, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, Sample, Told, PickSaveDir, Name { path: str }, FullScreen, Quit }
 
 @derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model, Binds, Saving }
 
@@ -53,6 +53,9 @@ pub struct App {
     /// How loud the keys are, of 100.
     pub volume: u64 = 60
     pub vol: Volume = Volume {}
+    pub tour: Tour = Tour {}
+    /// Whether the tour has been offered, so that it does not come by itself again.
+    pub toured: bool = false
     /// Whether the text has Vim's keys.
     pub vim: bool = true
     pub focus: bool = false
@@ -196,7 +199,7 @@ pub fn App.caret_at(a: App, zoom: f32) -> (f32, f32, f32, f32) {
     (cell_at(a.ed.lines[p.line], b.rows[r], p.col).to_f32() * cell, (b.y + r.to_f32() * row) * zoom, row * zoom, cell * max(1, if under == 0 { 1 } else { cells_of(under) }).to_f32())
 }
 
-priv fn App.text_h(a: App) -> f32 { let b = a.ed.boxes[a.ed.boxes.len() - 1]; (b.y + b.h) * a.zoom }
+pub fn App.text_h(a: App) -> f32 { let b = a.ed.boxes[a.ed.boxes.len() - 1]; (b.y + b.h) * a.zoom }
 
 /// Brings the caret into view. `at` puts it that far down instead.
 pub fn App.follow(mut a: App, at: Option<f32>) {
@@ -350,6 +353,7 @@ priv fn App.short_list(a: App) -> Vec<Entry> {
 }
 
 pub fn App.run(mut a: App, c: Cmd) {
+    a.tour.ran += 1
     match c {
         .NewNote => { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load("")) }
         .OpenNote => { a.start_launch(false); return }
@@ -393,6 +397,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Snap => { a.snap = !a.snap; a.say(if a.snap { "Blocks snap to each other; hold Ctrl to move freely" } else { "Blocks move freely" }) }
         .Update => a.take_update()
         .Updates => { a.updates = !a.updates; a.say(if a.updates { "Emaki looks for updates once a day" } else { "Emaki looks for updates only when asked" }) }
+        .Tour => { a.start_tour(); return }
         .Keybinds => { a.list(.Binds); return }
         .UseTool(i) => { if !a.desk.shown { a.flip() }; a.take_tool(match i { 1 => .Write, 2 => .Marker, 3 => .Highlighter, 4 => .Eraser, 5 => .Connect, 6 => .Hand, _ => .Pick }) }
         .Keys => { a.stop_writing(); if a.path != a.keys_path { a.busy = true; a.out.push(.Save); a.out.push(.Keys); let p = a.keys_path.clone(); a.out.push(.Load(p)) } }
@@ -567,6 +572,7 @@ pub fn App.play_steps(mut a: App) {
 /// What a key does when no map is in the way.
 priv fn App.act(mut a: App, k: Key, shift: bool) {
     if a.vol.on { if a.volume_key(k) { return } }
+    if a.tour_key(k) { return }
     if k.ctrl && (k.ch == 'k' || (k.ch == 'p' && shift)) {
         if a.open && a.launch.list is .Commands { a.open = false } else { a.start_launch(true) }
         return
@@ -757,6 +763,7 @@ pub fn App.update(mut a: App, move m: Msg) {
         .Released => { a.desk.space = false; if a.held != 0 { a.held = 0; a.out.push(.Tap(.Release)) } }
         .Down { x, y, clicks, button, shift } => {
             if a.vol.on { if button == 0 { a.volume_down(x, y) }; return }
+            if button == 0 && a.tour_down(x, y) { return }
             if a.open {
                 if button != 0 { return }
                 let (lx, ly, lw) = a.launch_place()
@@ -788,7 +795,9 @@ pub fn App.update(mut a: App, move m: Msg) {
         }
         .Move { x, y, free } => {
             if a.vol.on { if a.vol.drag { a.volume_drag(x) }; return }
-            a.hover = if a.open || a.is_dragging() { 0 } else { a.hovered(x, y) }
+            let over = a.tour_over(x, y)
+            a.tour.hover = if a.is_dragging() { 0 } else { over.0 }
+            a.hover = if a.open || a.is_dragging() || over.1 { 0 } else { a.hovered(x, y) }
             if a.hover > 0 { a.tip = a.hover }
             if a.open { if a.entry_at(x, y) is .Some(i) { a.launch.sel = i } }
             else if a.desk.shown && !a.dragging { a.desk_move(x, y, free) }

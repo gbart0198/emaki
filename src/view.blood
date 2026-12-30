@@ -29,8 +29,8 @@ priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let m = e.mods
     match move e.kind {
         .Down { button, clicks } => if button is .Right && !a.desk.shown { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left { 0 } else { 1 }, shift: m.shift }) }
-        .Leave => if a.hover > 0 { .Send(.Move { x: -1.0, y: -1.0 }) } else { .Pass }
-        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover { .Send(.Move { x: e.x, y: e.y, free: m.cmd }) } else { .Pass }
+        .Leave => if a.hover > 0 || a.tour.hover > 0 { .Send(.Move { x: -1.0, y: -1.0 }) } else { .Pass }
+        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover || a.tour_over(e.x, e.y).0 != a.tour.hover { .Send(.Move { x: e.x, y: e.y, free: m.cmd }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Lift)
         .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl: m.cmd, shift: m.shift })
         // Ctrl pressed or let go while the hand is still.
@@ -106,6 +106,7 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
         if !a.still { draw_tip(mut v, a, c) }
         if open > 0.004 && !a.vol.on { draw_launch(mut v, a, c, open) }
         draw_volume(mut v, a, c)
+        draw_tour(mut v, a, c)
         draw_film(mut v, a, c)
     }
     v.describe_label("Note")

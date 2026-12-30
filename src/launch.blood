@@ -2,7 +2,7 @@
 namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
-    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled, Vim, Preview, Focus, Sound, Sounds, Volume, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Snap, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled, Vim, Preview, Focus, Sound, Sounds, Volume, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Tour, Snap, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
     /// Save into the folder with this place in the list.
     SaveIn(u64)
     /// Something shown that cannot be done from a list.
@@ -69,6 +69,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Smaller, "Smaller", "Ctrl −", "smaller"),
         (.Vim, "Vim keys on or off", "", "vim"),
         (.Keybinds, "Show keybinds…", "", "binds keybinds"),
+        (.Tour, "Take the tour", "", "tour"),
         (.Keys, "Edit your own keybinds…", "", "map keys"),
         (.Task, "Tick or untick task", "Ctrl ↵", "task"),
         (.Date, "Insert today's date", "", "date"),

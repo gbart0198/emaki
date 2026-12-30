@@ -117,23 +117,7 @@ pub fn draw_film(mut v: ui.View<Msg>, a: App, c: Inks) {
             }
         }
         v.stack("pointer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            // An arrow with a light edge, a touch smaller while pressed.
-            let k = 1.0 - 0.12 * press
-            let shape = [(0.0f32, 0.0f32), (0.0, 17.0), (4.2, 13.2), (7.2, 19.6), (10.0, 18.3), (7.1, 12.1), (12.4, 11.8)]
-            for pass in 0..2u64 {
-                let col = if pass == 0 { ui.Color.from_rgb(0xffffff, 1.0) } else { ui.Color.from_rgb(0x15171b, 1.0) }
-                if pass == 0 {
-                    let line: Vec<(f32, f32)> = []
-                    for p in shape { line.push((f.x + p.0 * k, f.y + p.1 * k)) }
-                    line.push((f.x, f.y))
-                    v.tris(ink_mesh(line, 0.0, 0.0, 1.0, 3.2, col, true).view_of())
-                } else {
-                    for t in [(0u64, 1u64, 2u64), (0, 2, 5), (0, 5, 6), (2, 3, 4), (2, 4, 5)] {
-                        let (p, q, r) = (shape[t.0], shape[t.1], shape[t.2])
-                        v.tri(ui.engine.tri_solid(f.x + p.0 * k, f.y + p.1 * k, f.x + q.0 * k, f.y + q.1 * k, f.x + r.0 * k, f.y + r.1 * k, col, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
-                    }
-                }
-            }
+            draw_pointer(mut v, f.x, f.y, press, 1.0)
             v.spacer("s", .Fill, .Fill)
         }
         if title > 0.004 {

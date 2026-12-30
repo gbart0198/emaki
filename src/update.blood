@@ -116,7 +116,7 @@ pub fn Renewal.title(r: Renewal) -> str {
 /// The card with a new version: its place, and its two buttons.
 pub const OFFER_H: f32 = 104.0
 pub fn App.offer_place(a: App) -> (f32, f32, f32) { let w = lo(372.0, a.w - 24.0); (a.w - w - 12.0, a.h - (if a.desk.shown { BAR_H + 34.0 + (if a.foot_up() > 0.0 { 16.0 } else { 0.0 }) } else { FOOT }) - OFFER_H, w) }
-pub fn App.offered(a: App) -> bool { a.renew.offer && a.renew.found is .Some(_) && !a.still && !a.film.on }
+pub fn App.offered(a: App) -> bool { a.renew.offer && a.renew.found is .Some(_) && !a.still && !a.film.on && !a.tour.on }
 /// 1 on the first button, 2 on the second, 3 elsewhere on the card, 0 beside it.
 pub fn App.offer_at(a: App, x: f32, y: f32) -> u64 {
     if !a.offered() { return 0 }

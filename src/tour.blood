@@ -1,0 +1,449 @@
+/// The tour of the first start: one thing at a time, lit while the rest is dim, and it goes on when the person has done it.
+/// Here is what it says, what it waits for and where it stands; tourview.blood draws it.
+namespace emaki
+
+/// The stops, in their order.
+@derive(Copy, Eq) pub enum Stop { Hello, Write, Page, Tick, Another, Find, Choose, Commands, Command, Vim, Ask, Say, Setup, Board, Picture, Circle, Arrow, Around, Bye }
+pub fn stops() -> Vec<Stop> { [.Hello, .Write, .Page, .Tick, .Another, .Find, .Choose, .Commands, .Command, .Vim, .Ask, .Say, .Setup, .Board, .Picture, .Circle, .Arrow, .Around, .Bye] }
+
+/// What a button of the card does.
+@derive(Copy, Eq) pub enum Press { Go, Skip, End, OtherKeys, Harness, Guide, Sample }
+
+/// How things stood when a stop began, to see what the person has done since.
+@derive(Copy) pub struct Stood { pub visit: u64 = 0, pub ran: u64 = 0, pub vim: bool = true, pub pictures: u64 = 0, pub strokes: u64 = 0, pub arrows: u64 = 0, pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 1.0 }
+
+pub struct Tour {
+    pub on: bool = false
+    pub at: u64 = 0
+    /// The time in milliseconds, and when this stop and this part of it began.
+    pub now: u64 = 0
+    pub since: u64 = 0
+    pub part: u64 = 0
+    pub part_at: u64 = 0
+    /// When the thing was done; 0 until then.
+    pub won: u64 = 0
+    pub stood: Stood = Stood {}
+    /// Commands that ran since the start.
+    pub ran: u64 = 0
+    /// What the tour still writes into the note by itself.
+    pub typing: str = ""
+    priv typed_at: u64 = 0
+    /// The button Enter presses, and the one under the pointer, counted from 1.
+    pub sel: u64 = 0
+    pub hover: u64 = 0
+    /// Its words as a page, and what they were set from.
+    pub page: Page = Page {}
+    pub page_for: str = ""
+}
+
+pub const TOUR_GUIDE: str = "https://github.com/gbart0198/emaki#agents"
+
+pub fn App.stop(a: App) -> Stop { stops()[min(a.tour.at, stops().len() - 1)] }
+/// Those that are a question, and take all keys until it is answered.
+pub fn Stop.asks(s: Stop) -> bool { s is .Hello | .Vim | .Setup | .Bye }
+/// Those that go on in the launcher.
+priv fn Stop.in_list(s: Stop) -> bool { s is .Choose | .Command | .Say }
+/// Whether it shows. It steps aside for anything else the person opens.
+pub fn App.touring(a: App) -> bool { a.tour.on && !a.vol.on && (!a.open || a.stop().in_list() || a.tour.won > 0) }
+/// Whether it is only right on the page, or only on the board, and the person is on the other.
+pub fn App.astray(a: App) -> bool { match a.stop() { .Write | .Page | .Tick => a.desk.shown, .Picture | .Circle | .Arrow | .Around => !a.desk.shown, _ => false } }
+
+pub fn App.start_tour(mut a: App) {
+    a.play_waiting(true)
+    a.open = false
+    a.search = .None
+    a.hover = 0
+    a.close_volume()
+    // It writes, so it gets a note of its own.
+    if a.path.len() > 0 || !a.ed.is_empty() || a.desk.board.used() { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load("")) }
+    else if a.desk.shown { a.flip() }
+    let now = a.tour.now
+    a.tour = Tour { on: true, now, since: now, part_at: now }
+    a.split = false
+    a.focus = false
+    a.refit()
+}
+pub fn App.end_tour(mut a: App) {
+    a.type_rest()
+    a.tour.on = false
+    a.tour.hover = 0
+    a.toured = true
+    a.out.push(.Settings)
+}
+
+priv fn App.stands(a: App) -> Stood {
+    let s = Stood { visit: a.visit, ran: a.tour.ran, vim: a.vim, arrows: a.desk.board.arrows.len(), x: a.desk.x, y: a.desk.y, zoom: a.desk.zoom }
+    for b in a.desk.board.blocks { if b.what is .Picture { s.pictures += 1 }; s.strokes += b.ink.len() }
+    s
+}
+
+/// Begins a stop, with everything as it needs it, also when the one before was skipped.
+pub fn App.tour_to(mut a: App, at: u64) {
+    a.type_rest()
+    let last = stops().len() - 1
+    if a.tour.at >= last && at > last { a.end_tour(); return }
+    // From here on it does not come by itself again.
+    if a.tour.at == 0 && !a.toured { a.toured = true; a.out.push(.Settings) }
+    a.tour.at = min(at, last)
+    a.tour.since = a.tour.now
+    a.tour.part = 0
+    a.tour.part_at = a.tour.now
+    a.tour.won = 0
+    a.tour.sel = 0
+    a.tour.hover = 0
+    match a.stop() {
+        // As on the first start, one can write at once.
+        .Write => { if a.ed.is_empty() && !a.desk.shown { a.ed.clear_pending(); a.ed.mode = .Insert; a.ed.settle() } }
+        .Page => a.show_split(false)
+        .Tick => {
+            if a.desk.shown { a.flip() }
+            a.show_split(true)
+            let has = false
+            for l in a.ed.lines { if l.starts_with("- [ ] ") { has = true } }
+            if !has {
+                a.ed.clear_pending()
+                a.ed.mode = .Insert
+                a.ed.cur = a.ed.end()
+                a.ed.settle()
+                // Under what is there, with a line between.
+                let n = a.ed.lines.len()
+                let lead: str = if a.ed.is_empty() { "# A first note\n\n" } else if a.ed.lines[n - 1].len() > 0 { "\n\n" } else if n > 1 && a.ed.lines[n - 2].len() > 0 { "\n" } else { "" }
+                a.tour.typing = "${lead}Words can be **bold** or *quiet*.\n\n> The river is everywhere at once.\n\n- [ ] tick this off"
+                a.tour.typed_at = a.tour.now + 500
+            }
+        }
+        .Another => { if a.split { a.show_split(false); a.out.push(.Settings) } }
+        .Picture => { if !a.desk.shown { a.flip() }; a.room_for_card() }
+        .Circle | .Arrow => { if !a.desk.shown { a.flip() }; a.stop_writing(); a.take_tool(.Pick); a.room_for_card() }
+        .Around => { if !a.desk.shown { a.flip() }; a.stop_writing(); a.take_tool(.Pick) }
+        _ => {}
+    }
+    a.tour.stood = a.stands()
+}
+priv fn App.show_split(mut a: App, on: bool) { if a.split != on { a.split = on; a.refit(); a.follow(.None) } }
+/// All of the board, a little smaller and higher than it could be.
+priv fn App.room_for_card(mut a: App) { a.see_everything(); a.desk.zoom *= 0.74; a.desk.y += 58.0 / a.desk.zoom }
+
+/// Past this stop without doing it.
+priv fn App.skip_stop(mut a: App) {
+    let s = a.stop()
+    if s.in_list() { a.open = false }
+    // What goes on in a list has no sense without the list.
+    a.tour_to(a.tour.at + (if s is .Find | .Commands | .Ask { 2 } else { 1 }))
+}
+
+/// Writes one letter, or all that is left.
+priv fn App.type_some(mut a: App, all: bool) {
+    let n = if all { a.tour.typing.len() } else { next_at(a.tour.typing, 0) }
+    let s = a.tour.typing[0..n].clone()
+    a.tour.typing = a.tour.typing[n..a.tour.typing.len()].clone()
+    a.ed.type_text(s)
+    a.tally()
+    a.follow(.None)
+}
+priv fn App.type_rest(mut a: App) { if a.tour.typing.len() > 0 { a.type_some(true) } }
+
+/// Whether the person has done what this stop asks for.
+priv fn App.did_it(a: App) -> bool {
+    let was = a.tour.stood
+    if a.astray() { return false }
+    match a.stop() {
+        .Write => { for i in 0..a.ed.lines.len() { let l = a.ed.lines[i]; if l.starts_with("#") && (try l.find(" ")).ok() is .Some(k) { if l[k..l.len()].trim().len() > 0 && a.ed.lines.len() > i + 1 { return true } } }; false }
+        .Page => a.split
+        .Tick => { if a.tour.typing.len() > 0 { return false }; for l in a.ed.lines { if l.starts_with("- [x]") { return true } }; false }
+        .Another => a.visit != was.visit && a.ed.is_empty()
+        .Find => a.open && a.launch.list is .Notes
+        .Commands => a.open && a.launch.list is .Commands
+        .Ask => a.open && a.launch.list is .Asking
+        .Choose | .Command => !a.open && a.tour.ran != was.ran
+        .Say => !a.open
+        .Vim => a.vim != was.vim
+        .Board => a.desk.shown
+        .Picture => a.stands().pictures > was.pictures
+        .Circle => a.desk.act is .None && a.stands().strokes > was.strokes
+        .Arrow => a.desk.act is .None && !a.desk.writing && a.desk.board.arrows.len() > was.arrows
+        .Around => a.desk.act is .None && ((a.desk.x - was.x).abs() + (a.desk.y - was.y).abs() > 40.0 / a.desk.zoom || a.desk.zoom > was.zoom * 1.12 || a.desk.zoom < was.zoom * 0.89)
+        _ => false
+    }
+}
+
+/// How long the tick stays before it goes on. A list that opened wants its words at once.
+priv fn Stop.pause(s: Stop) -> u64 { match s { .Find | .Commands | .Ask => 60, .Board | .Say => 260, .Tick => 1100, _ => 750 } }
+
+/// Time goes on; answers whether something changed.
+pub fn App.tour_step(mut a: App, now: u64) -> bool {
+    a.tour.now = now
+    if !a.tour.on || a.busy { return false }
+    if a.tour.typing.len() > 0 && now >= a.tour.typed_at {
+        let c = a.tour.typing.byte(0)
+        a.type_some(false)
+        a.tour.typed_at = now + (if c == '\n' { 170 } else if c == '.' { 220 } else { 26 })
+        return true
+    }
+    if a.tour.won > 0 {
+        if now < a.tour.won + a.stop().pause() { return false }
+        a.tour_to(a.tour.at + 1)
+        return true
+    }
+    // With the tool in hand comes the second half.
+    let part: u64 = match a.stop() { .Circle => if a.desk.tool is .Marker | .Highlighter { 1 } else { 0 }, .Arrow => if a.desk.writing { 2 } else if a.desk.tool is .Connect { 1 } else { 0 }, _ => 0 }
+    if part != a.tour.part { a.tour.part = part; a.tour.part_at = now }
+    if a.did_it() { a.tour.won = max(now, 1); return true }
+    // A list that was closed without choosing: back to opening it.
+    if a.stop() is .Choose | .Command && !a.open && !a.vol.on { a.tour_to(a.tour.at - 1); return true }
+    false
+}
+/// Whether something of it moves right now. It rests after a while, and so does the computer.
+pub fn App.tour_moves(a: App) -> bool {
+    if !a.touring() { return false }
+    a.tour.typing.len() > 0 || a.tour.won > 0 || a.tour.now < a.tour.part_at + TOUR_REST
+}
+pub const TOUR_REST: u64 = 16000
+
+// What it says
+
+pub struct Told { pub title: str, pub words: str = "", pub keys: str = "" }
+
+priv fn App.told_agents(a: App) -> str {
+    let all = harnesses()
+    let there: Vec<str> = []
+    for i in 0..all.len() { if i < a.harness_there.len() && a.harness_there[i] { there.push(all[i].0.clone()) } }
+    let mine = all[a.harness].0.clone()
+    if there.len() == 0 { return "None of the agents Emaki works with is on this computer: OpenCode, Antigravity, Pi, Claude Code or Codex.\n\nInstall one and sign in to it, then start Emaki again. Everything else works without." }
+    if !there.contains(mine) { return "**$mine** is chosen, but it is not on this computer. **${std.text.join(there, ", ")}** is. `:harness` chooses who answers." }
+    if there.len() == 1 { return "**$mine** is on this computer, so it will answer. `:model` chooses its model." }
+    "**$mine** will answer. Also on this computer: ${std.text.join([n.clone() for n in there if n != mine], ", ")}.\n\n`:harness` and `:model` choose who answers."
+}
+
+pub fn App.told(a: App) -> Told {
+    if a.astray() { return if a.desk.shown { Told { title: "This is the board", words: "It comes later in the tour. The same keys bring you back to your note.", keys: "Ctrl Space" } } else { Told { title: "Back on the page", words: "The rest of the tour is on the board.", keys: "Ctrl Space" } } }
+    let vim = a.vim
+    match a.stop() {
+        .Hello => Told { title: "Welcome to Emaki", words: "A quiet page to write on, and a board to think on.\n\nHere is a short tour. You do each thing yourself, and it waits for you." }
+        .Write => if vim && !(a.ed.mode is .Insert) { Told { title: "You stopped writing", words: "Esc does that, as in Vim. Press **i** and you write again.", keys: "i" } }
+            else { Told { title: "This is a note", words: "Give it a title: a **#**, a space, some words, then Enter. Notes are Markdown, and take shape as you write.", keys: "# Space title Enter" } }
+        .Page => Told { title: "See it as a page", words: if a.w < 760.0 { "The finished page takes the place of your text. In a wider window it opens beside it." } else { "The finished page opens beside your text." }, keys: "Ctrl E" }
+        .Tick => if a.tour.typing.len() > 0 { Told { title: "The page follows along", words: "A few lines from us. Watch both sides." } } else { Told { title: "Now tick the task", words: "You are on its line already. The page follows every change.", keys: "Ctrl Enter" } }
+        .Another => Told { title: "Start another note", words: "This one is saved already. Every note is, as a plain file in **${a.said_folder(a.notes_dir)}**. Ctrl S gives it a name.", keys: "Ctrl N" }
+        .Find => Told { title: "Find a note again", words: "All your notes are in one list, the latest first.", keys: "Ctrl P" }
+        .Choose => Told { title: "Open your first note", words: "Type a few letters of its title, then Enter." }
+        .Commands => Told { title: "Everything else is in one list", words: if vim { "Ctrl K shows the commands, wherever you are. When you are not writing, a colon does too, as in Vim." } else { "Ctrl K shows the commands, wherever you are." }, keys: if vim { "Ctrl K or :" } else { "Ctrl K" } }
+        .Command => Told { title: "Try one", words: "Type **${if a.theme is .Paper { "dusk" } else { "paper" }}** and press Enter to change the light. A few letters are enough for any command." }
+        .Vim => if a.tour.stood.vim { Told { title: "Keep Vim's keys?", words: "With them, **Esc** stops writing and letters become commands; **i** writes again.\n\nWithout them, Emaki types like any other editor. To change it later: **Ctrl K**, then `vim`." } }
+            else { Told { title: "Vim's keys are off", words: "Emaki types like any other editor. If you know Vim, you can have its keys here.\n\nTo change it later: **Ctrl K**, then `vim`." } }
+        .Ask => Told { title: "Ask an agent", words: "It reads your note and board, and can work on the board beside you.", keys: "Ctrl J" }
+        .Say => Told { title: "Say what you want here", words: "Enter would send it. There is no need to now; Esc closes this.", keys: "Esc" }
+        .Setup => Told { title: "Who answers", words: a.told_agents() }
+        .Board => Told { title: "Now take a step back", words: "Every note lies on a board, with room for pictures, drawings and more writing. The same keys bring you back.", keys: "Ctrl Space" }
+        .Picture => Told { title: "Put a picture on it", words: "Drag one in from a folder, paste one with Ctrl V, or click the button that is lit." }
+        .Circle => if a.tour.part == 0 { Told { title: "Take the marker", words: "Its key is on the bar, as for every tool.", keys: "3" } } else { Told { title: "Circle something", words: "Hold the button and draw around it. The ink stays with what it is drawn on." } }
+        .Arrow => if a.tour.part == 2 { Told { title: "Where does it lead?", words: "Write something in the new block, then leave it.", keys: if vim { "Esc Esc" } else { "Esc" } } }
+            else if a.tour.part == 0 { Told { title: "Take the arrow", words: "It draws lines between blocks.", keys: "6" } }
+            else { Told { title: "Connect two blocks", words: "Drag from one to the other; the line holds on when they move. Let go on the bare board and it leads to a new block." } }
+        .Around => Told { title: "Look around", words: "Hold Space and drag to move, or turn the wheel with Ctrl to zoom. **0** shows everything again.", keys: "Space drag" }
+        .Bye => Told { title: "That is Emaki", words: "**Ctrl K** finds the rest, such as typing sounds and focus.\n\nRest the pointer on the word at the bottom left for the keys that work right now.\n\nTo see this again: **Ctrl K**, then `tour`." }
+    }
+}
+
+/// The large buttons of a stop. Enter presses the first one, when it is a question.
+priv fn App.tour_choices(a: App) -> Vec<(Press, str)> {
+    if a.astray() { return [] }
+    match a.stop() {
+        .Hello => [(.Go, "Show me around"), (.End, "Skip the tour")]
+        .Vim => if a.tour.stood.vim { [(.Go, "Keep them"), (.OtherKeys, "Turn them off")] } else { [(.Go, "Leave them off"), (.OtherKeys, "Turn them on")] }
+        .Setup => [(.Go, "Go on"), (.Harness, "Choose who answers"), (.Guide, "Setup guide")]
+        .Picture => [(.Sample, "Use one of ours")]
+        .Bye => [(.Go, "Done")]
+        _ => []
+    }
+}
+
+// Where it stands
+
+priv fn around(x: f32, y: f32, w: f32, h: f32) -> Area { Area { x0: x, y0: y, x1: x + w, y1: y + h } }
+/// A place in the window that stays lit.
+pub fn App.tour_spot(a: App) -> Option<Area> {
+    if a.astray() { return .None }
+    let g = a.place()
+    match a.stop() {
+        .Write | .Page => .Some(around(hi(g.text_x - 60.0, 6.0), g.top - 22.0, g.cols.to_f32() * g.cell + 60.0 + lo(g.text_x - 6.0, 60.0), lo(hi(a.text_h() + 44.0, 120.0), a.h * 0.6)))
+        // Text and page together.
+        .Tick => .Some(around(6.0, 40.0, a.w - 12.0, lo(hi(a.text_h(), a.page.h) + 60.0, a.h - 250.0)))
+        .Choose | .Command | .Say => {
+            let (x, y, w) = a.launch_place()
+            .Some(around(x - 6.0, y - 6.0, w + 12.0, FIELD_H + 24.0 + max(1, min(SHOWN, a.launch.found.len())).to_f32() * ENTRY_H + a.launch_foot()))
+        }
+        .Vim => .Some(around(12.0, a.h - FOOT - a.foot_up() + 3.0, 24.0 + width(a.mode_label()).to_f32() * 12.5 * a.advance, 34.0))
+        .Picture => .Some(a.bar_spot(TOOLS))
+        .Circle => if a.tour.part == 0 { .Some(a.bar_spot(2)) } else { a.lit_block() }
+        .Arrow => if a.tour.part == 0 { .Some(a.bar_spot(5)) } else { a.lit_all() }
+        _ => .None
+    }
+}
+priv fn App.bar_spot(a: App, i: u64) -> Area { let (x, y, cell) = a.bar_place(); Area { x0: x + 6.0 + i.to_f32() * cell - 2.0, y0: y - 2.0, x1: x + 6.0 + (i + 1).to_f32() * cell + 2.0, y1: y + BAR_H + 2.0 } }
+/// A block as it is in the window.
+priv fn App.in_window(a: App, r: Area) -> Area { let z = a.desk.zoom; Area { x0: (r.x0 - a.desk.x) * z + a.w / 2.0, y0: (r.y0 - a.desk.y) * z + a.h / 2.0, x1: (r.x1 - a.desk.x) * z + a.w / 2.0, y1: (r.y1 - a.desk.y) * z + a.h / 2.0 } }
+/// The blocks the tour points at: the last picture, or else the note, and one to connect it with.
+pub fn App.tour_blocks(a: App) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for b in a.desk.board.blocks { if b.what is .Picture && a.area(b.id) is .Some(r) { out = [a.in_window(r)] } }
+    for b in a.desk.board.blocks { if b.what is .Text && a.there(b) && out.len() < 2 && a.area(b.id) is .Some(r) { out.push(a.in_window(r)) } }
+    out
+}
+priv fn App.lit_block(a: App) -> Option<Area> { let all = a.tour_blocks(); if all.len() == 0 { .None } else { .Some(a.grown(all[0], 26.0)) } }
+priv fn App.lit_all(a: App) -> Option<Area> {
+    let all = a.tour_blocks()
+    if all.len() == 0 { return .None }
+    let r = all[0]
+    for q in all { r = Area { x0: lo(r.x0, q.x0), y0: lo(r.y0, q.y0), x1: hi(r.x1, q.x1), y1: hi(r.y1, q.y1) } }
+    // With one block, there is room beside it to let go.
+    if all.len() == 1 { r.x1 += 220.0 }
+    .Some(a.grown(r, 26.0))
+}
+priv fn App.grown(a: App, r: Area, by: f32) -> Area { Area { x0: hi(r.x0 - by, 8.0), y0: hi(r.y0 - by, 8.0), x1: lo(r.x1 + by, a.w - 8.0), y1: lo(r.y1 + by, a.h - BAR_H - 30.0) } }
+
+pub const TOUR_PAD: f32 = 22.0
+pub const PILL_H: f32 = 32.0
+pub fn App.tour_wide(a: App) -> f32 { lo(404.0, a.w - 24.0) }
+/// How far down the words of the card begin.
+pub fn App.tour_head(a: App) -> f32 { if a.stop() is .Hello { 98.0 } else { 54.0 } }
+
+/// The buttons, from the corner of the card: what each does, its words, x, y, width, and whether it is a large one.
+pub struct Spot { pub does: Press, pub words: str, pub x: f32, pub y: f32, pub w: f32, pub large: bool }
+priv struct Laid { spots: Vec<Spot>, h: f32, keys_y: f32 }
+priv fn App.lay_card(a: App) -> Laid {
+    let w = a.tour_wide()
+    let y = a.tour_head() + a.tour.page.h + 14.0
+    let keys_y = y
+    if a.told().keys.len() > 0 { y += 44.0 }
+    let spots: Vec<Spot> = []
+    let x = TOUR_PAD
+    let large = a.tour_choices()
+    if large.len() > 0 {
+        y += 2.0
+        for c in large {
+            let pw = c.1.len().to_f32() * 6.9 + 28.0
+            if x > TOUR_PAD && x + pw > w - TOUR_PAD + 6.0 { x = TOUR_PAD; y += PILL_H + 8.0 }
+            spots.push(Spot { does: c.0, words: c.1.clone(), x, y, w: pw, large: true })
+            x += pw + 8.0
+        }
+        y += PILL_H + 14.0
+    }
+    // The way past it, at the bottom of every other card.
+    if !(a.stop() is .Hello | .Bye) {
+        y += 6.0
+        if !a.stop().asks() { spots.push(Spot { does: .Skip, words: "Skip this", x: TOUR_PAD, y, w: 98.0, large: false }) }
+        spots.push(Spot { does: .End, words: "End the tour", x: w - TOUR_PAD - 78.0, y, w: 78.0, large: false })
+        y += 32.0
+    } else { y += 6.0 }
+    Laid { spots, h: y, keys_y }
+}
+pub fn App.tour_spots(a: App) -> Vec<Spot> { let l = a.lay_card(); l.spots }
+pub fn App.tour_keys_y(a: App) -> f32 { a.lay_card().keys_y }
+
+/// The card: beside what is lit, on the first side with room for it.
+pub fn App.tour_place(a: App) -> (f32, f32, f32, f32) {
+    let (w, h) = (a.tour_wide(), a.lay_card().h)
+    let low = a.h - (if a.desk.shown { BAR_H + 30.0 } else { 14.0 })
+    let across = (a.w - w) / 2.0
+    let .Some(s) = a.tour_spot() else {
+        // Looking around, it keeps out of the way.
+        if a.stop() is .Around { return (across, hi(low - h, 8.0), w, h) }
+        // Under the words of the note, if there is room.
+        let under = if a.desk.shown { 0.0 } else { TOP + a.text_h() - a.scroll + 30.0 }
+        return (across, hi(lo(hi((a.h - h) * 0.42, under), low - h), 8.0), w, h)
+    }
+    let gap: f32 = 20.0
+    let x = hi(lo((s.x0 + s.x1 - w) / 2.0, a.w - w - 14.0), 14.0)
+    let y = hi(lo((s.y0 + s.y1 - h) / 2.0, low - h), 14.0)
+    if s.y1 + gap + h <= low { return (x, s.y1 + gap, w, h) }
+    if s.y0 - gap - h >= 8.0 { return (x, s.y0 - gap - h, w, h) }
+    if s.x1 + gap + w <= a.w - 8.0 { return (s.x1 + gap, y, w, h) }
+    if s.x0 - gap - w >= 8.0 { return (s.x0 - gap - w, y, w, h) }
+    (if a.desk.shown { a.w - w - 14.0 } else { across }, hi(low - h, 8.0), w, h)
+}
+
+/// The button at a point of the window, counted from 1, and whether the point is on the card at all.
+pub fn App.tour_over(a: App, x: f32, y: f32) -> (u64, bool) {
+    if !a.touring() { return (0, false) }
+    let (cx, cy, w, h) = a.tour_place()
+    if x < cx || x > cx + w || y < cy || y > cy + h { return (0, false) }
+    let all = a.tour_spots()
+    for i in 0..all.len() {
+        let s = all[i]
+        let more: f32 = if s.large { 0.0 } else { 6.0 }
+        let high = if s.large { PILL_H } else { 18.0 }
+        if x >= cx + s.x - more && x <= cx + s.x + s.w + more && y >= cy + s.y - more && y <= cy + s.y + high + more { return (i + 1, true) }
+    }
+    (0, true)
+}
+
+// What the person does with it
+
+priv fn App.tour_press(mut a: App, p: Press) {
+    // It is on its way already.
+    if a.tour.won > 0 && !(p is .End) { return }
+    match p {
+        .Go => {
+            // The note it was to begin with is still there: it could not be saved, and is not written in.
+            if a.stop() is .Hello && (a.busy || !a.ed.is_empty()) { if !a.busy { a.end_tour(); a.say("The tour needs an empty note, and this one could not be saved") }; return }
+            a.tour_to(a.tour.at + 1)
+        }
+        .Skip => a.skip_stop()
+        .End => { if a.stop().in_list() { a.open = false }; a.end_tour() }
+        .OtherKeys => a.run(.Vim)
+        .Harness => a.run(.Harness)
+        .Guide => a.out.push(.Open(TOUR_GUIDE.clone()))
+        .Sample => a.out.push(.Sample)
+    }
+}
+
+/// A key while it shows; false when it is for the app.
+pub fn App.tour_key(mut a: App, k: Key) -> bool {
+    if !a.touring() { return false }
+    if k.ch == f_key(1) && !(a.stop() is .Hello | .Bye) { a.tour_press(.Skip); return true }
+    // Whoever writes while it writes gets the rest at once.
+    a.type_rest()
+    let s = a.stop()
+    if !s.asks() { return false }
+    if k.ctrl && (k.ch == 'q' || !(s is .Hello | .Bye)) { return false }
+    // The way it says it can be changed works here too.
+    if s is .Vim && k.ch == ':' && a.vim && a.ed.mode is .Normal { return false }
+    let n = a.tour_choices().len()
+    if k.ch == K_ENTER { let all = a.tour_choices(); if a.tour.sel < n { a.tour_press(all[a.tour.sel].0) } }
+    else if k.ch == K_RIGHT || k.ch == K_DOWN || k.ch == K_TAB { a.tour.sel = (a.tour.sel + 1) % max(n, 1) }
+    else if k.ch == K_LEFT || k.ch == K_UP { a.tour.sel = (a.tour.sel + n - 1) % max(n, 1) }
+    else if k.ch == K_ESC && s is .Hello | .Bye { a.tour_press(.End) }
+    true
+}
+/// The pointer goes down; false when it is for the app.
+pub fn App.tour_down(mut a: App, x: f32, y: f32) -> bool {
+    if !a.touring() { return false }
+    let (i, on) = a.tour_over(x, y)
+    if i > 0 { let all = a.tour_spots(); a.tour_press(all[i - 1].does) }
+    on || a.stop() is .Hello | .Bye
+}
+
+/// The picture for those who have none at hand: a river at night.
+pub fn tour_picture() -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1200 800\">
+<defs>
+<linearGradient id=\"sky\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#1d2740\"/><stop offset=\"0.6\" stop-color=\"#4b5a78\"/><stop offset=\"1\" stop-color=\"#c79a86\"/></linearGradient>
+<linearGradient id=\"water\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#b08c84\"/><stop offset=\"0.45\" stop-color=\"#4d5b77\"/><stop offset=\"1\" stop-color=\"#1a2338\"/></linearGradient>
+</defs>
+<rect width=\"1200\" height=\"800\" fill=\"url(#sky)\"/>
+<circle cx=\"830\" cy=\"210\" r=\"118\" fill=\"#f4e3c4\" fill-opacity=\"0.10\"/>
+<circle cx=\"830\" cy=\"210\" r=\"92\" fill=\"#f4e3c4\" fill-opacity=\"0.14\"/>
+<circle cx=\"830\" cy=\"210\" r=\"66\" fill=\"#f6ead2\"/>
+<g fill=\"#f6ead2\" fill-opacity=\"0.75\"><circle cx=\"150\" cy=\"110\" r=\"2.6\"/><circle cx=\"290\" cy=\"190\" r=\"2\"/><circle cx=\"420\" cy=\"80\" r=\"2.8\"/><circle cx=\"560\" cy=\"160\" r=\"2\"/><circle cx=\"1040\" cy=\"90\" r=\"2.6\"/><circle cx=\"1120\" cy=\"230\" r=\"2\"/><circle cx=\"640\" cy=\"60\" r=\"2\"/></g>
+<path d=\"M0 430 C120 330 210 350 320 400 C430 300 540 280 660 390 C790 330 900 340 1010 400 C1090 360 1150 365 1200 385 L1200 540 L0 540 Z\" fill=\"#3b4964\"/>
+<path d=\"M0 480 C160 410 280 440 400 480 C560 420 700 450 820 490 C960 440 1080 450 1200 470 L1200 560 L0 560 Z\" fill=\"#28344d\"/>
+<rect y=\"530\" width=\"1200\" height=\"270\" fill=\"url(#water)\"/>
+<g fill=\"#f6ead2\"><rect x=\"770\" y=\"548\" width=\"120\" height=\"5\" rx=\"2.5\" fill-opacity=\"0.75\"/><rect x=\"790\" y=\"574\" width=\"92\" height=\"5\" rx=\"2.5\" fill-opacity=\"0.6\"/><rect x=\"760\" y=\"604\" width=\"130\" height=\"5\" rx=\"2.5\" fill-opacity=\"0.45\"/><rect x=\"800\" y=\"640\" width=\"70\" height=\"5\" rx=\"2.5\" fill-opacity=\"0.35\"/><rect x=\"775\" y=\"684\" width=\"110\" height=\"5\" rx=\"2.5\" fill-opacity=\"0.22\"/></g>
+<path d=\"M380 622 C430 652 560 652 612 618 L596 652 C560 672 440 672 402 654 Z\" fill=\"#131a2a\"/>
+<path d=\"M470 632 L470 566 C500 556 530 566 540 586 L540 632 Z\" fill=\"#1b2437\"/>
+<circle cx=\"572\" cy=\"600\" r=\"16\" fill=\"#f0b341\" fill-opacity=\"0.22\"/><circle cx=\"572\" cy=\"600\" r=\"7\" fill=\"#f7cf7a\"/>
+<path d=\"M572 607 L572 630\" stroke=\"#131a2a\" stroke-width=\"3\"/>
+<g stroke=\"#0f1524\" stroke-width=\"6\" fill=\"none\" stroke-linecap=\"round\"><path d=\"M60 800 C64 720 50 660 30 610\"/><path d=\"M92 800 C96 700 104 640 128 580\"/><path d=\"M130 800 C132 740 150 690 176 656\"/><path d=\"M1130 800 C1128 720 1140 660 1162 612\"/><path d=\"M1096 800 C1094 740 1082 700 1062 668\"/></g>
+</svg>"
+}
