@@ -4,6 +4,9 @@
 
 **[Watch the trailer with sound](film/trailer.mp4)** (69 seconds): how do you get past a guard who sees the whole bridge?
 
+> **Emaki is in alpha and still being developed**, for Windows only. Things may change or break, so keep copies of notes that matter. Found a bug or
+> have an idea? Feel free to [open an issue](https://github.com/gbart0198/emaki/issues), or fork it and make a pull request; [Working on it](#working-on-it) says how to build it.
+
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
 A blank page, a blinking cursor and Vim's keys, or [ordinary ones](#keys-for-writing). Around the page is a board for blocks, pictures and drawings, which
@@ -11,7 +14,7 @@ an [agent](#agents) can work on beside you. Written in [Blood](https://github.co
 The app is about 8,000 lines of Blood, in [`src/`](src), and two C files of about 700 lines for parts of Windows (sound, pictures and the words in them,
 dropped files, starting agents, outlines of letters), in [`native/`](native). GitHub does not know Blood yet, so it shows no language for this project.
 
-[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha, for Windows only.
+[Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4).
 
 **[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it:
 *More info*, then *Run anyway*. It needs Windows 10 (1809 or newer) or 11 and a 64-bit processor with AVX2 (most since about 2013).
