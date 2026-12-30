@@ -295,7 +295,7 @@ priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z
             draw_ink(mut v, "light", b, c, z, true)
             v.stack("words", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 if writing {
-                    draw_text(mut v, a, Sheet { x: PAD_X * z, top: PAD_Y * z, zoom: z, cols: a.ed.cols, low: r.h, dim: false }, c, Caret { x: caret.x * z, y: caret.y * z, w: if a.ed.mode is .Insert { hi(caret.w * z, 1.5) } else { caret.w * z }, row: caret.row * z, a: caret.a })
+                    draw_text(mut v, a, Sheet { x: PAD_X * z, top: PAD_Y * z, zoom: z, cols: a.ed.cols, low: r.h, dim: false }, c, Caret { x: caret.x * z, y: caret.y * z, w: if a.ed.typing() { hi(caret.w * z, 1.5) } else { caret.w * z }, row: caret.row * z, a: caret.a })
                 } else if a.desk.pages.get_view(b.id) is .Some(d) { set_words(mut v, d.page, c, PAD_X * z, PAD_Y * z, z, lo(r.h, a.h - r.y), 1.0, card) }
                 v.spacer("s", .Fill, .Fill)
             }

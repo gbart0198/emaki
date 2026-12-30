@@ -80,17 +80,18 @@ pub fn wav_samples(b: Vec<u8>) -> Vec<f32> {
     []
 }
 
-/// Plays a key. `spin` picks a take and varies it, so no two are alike.
+/// Plays a key, `volume` of 100 loud. `spin` picks a take and varies it, so no two are alike.
 pub fn play_tap(voice: u64, t: Tap, volume: u64, mut spin: u64) needs { Native } {
-    if voice == 0 { return }
+    if voice == 0 || volume == 0 { return }
+    let loud = volume.to_f32() / 20.0
     let bent = chance(mut spin)
     if voice == BONGOS {
         let take = ((chance(mut spin) + 1.0) * 0.5 * TAKES.to_f32()).to_u64() % TAKES
-        Native.sound_play((slot_of(voice) + t.index() * TAKES + take).to_u32(), 0.10 * volume.to_f32() * (1.0 + 0.16 * bent), 0.14 * chance(mut spin), 1.0 + 0.03 * chance(mut spin))
+        Native.sound_play((slot_of(voice) + t.index() * TAKES + take).to_u32(), 0.10 * loud * (1.0 + 0.16 * bent), 0.14 * chance(mut spin), 1.0 + 0.03 * chance(mut spin))
         return
     }
     let file: u64 = match t { .Letter(r) => r, .Space => 5, .Enter => 6, .Back => 7, .Release => 8 }
-    Native.sound_play((slot_of(voice) + file).to_u32(), 0.22 * volume.to_f32() * (1.0 + 0.14 * bent), 0.12 * chance(mut spin), 1.0 + 0.025 * chance(mut spin))
+    Native.sound_play((slot_of(voice) + file).to_u32(), 0.22 * loud * (1.0 + 0.14 * bent), 0.12 * chance(mut spin), 1.0 + 0.025 * chance(mut spin))
 }
 
 pub const TAKES: u64 = 8

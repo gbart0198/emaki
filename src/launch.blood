@@ -2,7 +2,7 @@
 namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
-    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled,  Preview, Focus, Sound, Sounds, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Snap, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, Harness, Project, Model, Modelled, Vim, Preview, Focus, Sound, Sounds, Volume, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Snap, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
     /// Save into the folder with this place in the list.
     SaveIn(u64)
     /// Something shown that cannot be done from a list.
@@ -16,6 +16,8 @@ namespace emaki
     Scaled
     /// Which harness answers.
     With(u64)
+    /// Which of the models it has.
+    UseModel(u64)
     /// Choose a typing sound.
     Voice(u64)
     /// Open the note with this place in the list.
@@ -46,6 +48,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Focus, "Focus on one paragraph", "Ctrl .", "focus"),
         (.Sounds, "Choose typing sound…", "", "sounds"),
         (.Sound, "Typing sound on or off", "Ctrl M", "sound mute"),
+        (.Volume, "Change key volume…", "", "volume vol"),
         (.Louder, "Typing sound louder", "", "louder"),
         (.Softer, "Typing sound softer", "", "softer"),
         (.Name, "Name this block or arrow…", "R", "name label"),
@@ -53,7 +56,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.StopAgent, "Stop the agent", "", "stop"),
         (.Accept, "Take the agent's blocks as mine", "", "accept"),
         (.KeepAnswer, "Put the answer on the board", "", "keep"),
-        (.Harness, "Choose who answers…", "", "harness"),
+        (.Harness, "Choose the agent's harness…", "", "harness"),
         (.Model, "Choose the agent's model…", "", "model"),
         (.Project, "Choose the project folder agents may change…", "", "project"),
         (.Dusk, "Theme: Dusk", "", "dusk"),
@@ -61,6 +64,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Night, "Theme: Night", "", "night dark"),
         (.Bigger, "Larger text", "Ctrl +", "bigger"),
         (.Smaller, "Smaller text", "Ctrl −", "smaller"),
+        (.Vim, "Vim keys on or off", "", "vim"),
         (.Keybinds, "Show keybinds…", "", "binds keybinds"),
         (.Keys, "Edit your own keybinds…", "", "map keys"),
         (.Task, "Tick or untick task", "Ctrl ↵", "task"),
@@ -118,7 +122,7 @@ priv fn first_fit(title: str, query: str) -> Option<(i64, Vec<u64>)> {
     .Some((0, hits))
 }
 
-priv fn ranked(move all: Vec<Entry>, query: str) -> Vec<Entry> {
+pub fn ranked(move all: Vec<Entry>, query: str) -> Vec<Entry> {
     if query.trim().len() == 0 { return all }
     let scored: Vec<(i64, u64, Entry)> = []
     let n: u64 = 0
@@ -151,12 +155,15 @@ pub fn find_commands(query: str) -> Vec<Entry> {
         let n = std.num.parse_u64(q) ?? 1
         exact.push(Entry { cmd: .Line(n), title: "Go to line $n" })
     }
+    // Short forms count from their second letter on, those written out come first.
+    let begun: Vec<Entry> = []
     for c in commands() {
-        let short = false
-        for a in c.3.split(" ") { if a == q { short = true } }
-        let e = Entry { cmd: c.0, title: c.1.clone(), hint: c.2.clone() }
-        if short { exact.push(move e) } else { all.push(move e) }
+        let (short, begins) = (false, false)
+        for a in c.3.split(" ") { if a == q { short = true } else if q.len() > 1 && a.starts_with(q) { begins = true } }
+        let e = Entry { cmd: c.0, title: c.1.clone(), hint: c.2.clone(), hits: if begins && fit(c.1, q) is .Some(f) { f.1.clone() } else { [] } }
+        if short { exact.push(move e) } else if begins { begun.push(move e) } else { all.push(move e) }
     }
+    for e in move begun { exact.push(move e) }
     for e in ranked(move all, q) { exact.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }
     exact
 }

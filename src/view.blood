@@ -3,7 +3,7 @@ namespace emaki
 
 @derive(Copy) pub struct Inks { bg: ui.Color, panel: ui.Color, text: ui.Color, muted: ui.Color, faint: ui.Color, accent: ui.Color }
 
-priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 priv fn dusk() -> Inks { Inks { bg: rgb(0x1c1f26), panel: rgb(0x242832), text: rgb(0xd0d4db), muted: rgb(0x8d94a3), faint: rgb(0x5a6171), accent: rgb(0x9dbbae) } }
 priv fn paper() -> Inks { Inks { bg: rgb(0xf3f4f2), panel: rgb(0xe7e9e6), text: rgb(0x2f3338), muted: rgb(0x6b7072), faint: rgb(0xa3a8a7), accent: rgb(0x3f7364) } }
 priv fn night() -> Inks { Inks { bg: rgb(0x0e0f11), panel: rgb(0x191b1f), text: rgb(0xb9bcc2), muted: rgb(0x7c808a), faint: rgb(0x4a4e57), accent: rgb(0xc2a888) } }
@@ -12,6 +12,8 @@ priv fn mix(a: Inks, b: Inks, t: f32) -> Inks {
     if t >= 0.999 { return b }
     Inks { bg: ui.Color.mix_srgb(a.bg, b.bg, t), panel: ui.Color.mix_srgb(a.panel, b.panel, t), text: ui.Color.mix_srgb(a.text, b.text, t), muted: ui.Color.mix_srgb(a.muted, b.muted, t), faint: ui.Color.mix_srgb(a.faint, b.faint, t), accent: ui.Color.mix_srgb(a.accent, b.accent, t) }
 }
+/// The ground of a theme, and what its glass is tinted with and how strongly.
+pub fn glass_tint(t: Theme) -> ((f32, f32, f32), f32) { match t { .Dusk => ((0.20, 0.225, 0.275), 0.45), .Paper => ((1.0, 1.0, 1.0), 0.42), .Night => ((0.145, 0.155, 0.18), 0.45) } }
 priv fn Inks.of(i: Inks, t: Tone) -> ui.Color { match t { .Text => i.text, .Muted => i.muted, .Faint => i.faint, .Accent => i.accent, .Panel => i.panel } }
 
 /// A line of text with its top left at `x`, `y`.
@@ -55,7 +57,7 @@ priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 /// A place at `x`, `y` in the window for what `body` draws, `w` by `h`. It may begin left of the window or above it: the box
 /// around it ends where the place ends, and holds it at that end.
-priv fn at(mut v: ui.View<Msg>, key: str, r: ui.Rect, st: ui.Style, body: |mut ui.View<Msg>| -> ()) {
+pub fn at(mut v: ui.View<Msg>, key: str, r: ui.Rect, st: ui.Style, body: |mut ui.View<Msg>| -> ()) {
     if r.x + r.w <= 0.0 || r.y + r.h <= 0.0 { return }
     let own = v.style(st)
     v.col(key, ui.Box { w: .Fixed(r.x + r.w), h: .Fixed(r.y + r.h), align: .End, justify: .End }) { mut v =>
@@ -78,8 +80,8 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
     let (cx, cy, row, cell) = a.caret_at(if a.desk.shown { 1.0 } else { a.zoom })
     let caret = Caret {
         x: v.spring("cx-${a.visit}", cx, motion.INSTANT), y: v.spring("cy-${a.visit}", cy, motion.INSTANT)
-        w: v.spring("cw", if a.ed.mode is .Insert { 2.0 } else { cell }, motion.SNAP), row
-        a: v.spring("lit", if a.lit && !a.open { 1.0 } else { 0.0 }, motion.SETTLE)
+        w: v.spring("cw", if a.ed.typing() { 2.0 } else { cell }, motion.SNAP), row
+        a: v.spring("lit", if a.lit && !a.open && !a.vol.on { 1.0 } else { 0.0 }, motion.SETTLE)
     }
     let whole = v.style(ui.Style { bg: .Some(c.bg), clip_children: true })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
@@ -102,7 +104,8 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
         draw_nudge(mut v, a, c)
         draw_offer(mut v, a, c)
         if !a.still { draw_tip(mut v, a, c) }
-        if open > 0.004 { draw_launch(mut v, a, c, open) }
+        if open > 0.004 && !a.vol.on { draw_launch(mut v, a, c, open) }
+        draw_volume(mut v, a, c)
         draw_film(mut v, a, c)
     }
     v.describe_label("Note")
@@ -172,10 +175,10 @@ priv fn draw_text(mut v: ui.View<Msg>, a: App, g: Sheet, c: Inks, caret: Caret) 
     let held_size = size_of(e.boxes[e.cur.line].kind).0 * z
     let held_w = width(held).to_f32() * held_size * a.advance
     let (px, py) = (text_x + caret.x + held_w, top + caret.y + (caret.row - cap) / 2.0)
-    let ca: f32 = (if a.focused { caret.a } else { 0.35 }) * (if e.mode is .Insert { 1.0 } else { 0.55 })
-    block(mut v, px, py, caret.w, cap, c.accent.with_alpha(ca), if e.mode is .Insert { 1.0 } else { 3.0 })
+    let ca: f32 = (if a.focused { caret.a } else { 0.35 }) * (if e.typing() { 1.0 } else { 0.55 })
+    block(mut v, px, py, caret.w, cap, c.accent.with_alpha(ca), if e.typing() { 1.0 } else { 3.0 })
     if e.is_empty() && held.len() == 0 {
-        ink(mut v, if e.mode is .Insert { "Write something." } else { "Press i to write, : for commands." }, text_x + 8.0 + (if e.mode is .Insert { 0.0 } else { one }), top + (30.0 - 17.0 * 1.3) / 2.0 * z, 17.0 * z, MONO_ITALIC, c.faint)
+        ink(mut v, if e.typing() { "Write something." } else { "Press i to write, : for commands." }, text_x + 8.0 + (if e.typing() { 0.0 } else { one }), top + (30.0 - 17.0 * 1.3) / 2.0 * z, 17.0 * z, MONO_ITALIC, c.faint)
     }
     // The text.
     for l in first..e.boxes.len() {
@@ -280,7 +283,7 @@ priv fn draw_foot(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, toast: f32) {
         ink(mut v, far, a.w - 24.0 - width(far).to_f32() * 12.5 * a.advance, y, 12.5, MONO, c.faint)
         return
     }
-    ink(mut v, a.mode_label(), 24.0, y, 12.5, MONO, if a.hover == 1 { c.accent } else if a.ed.mode is .Insert { c.faint } else { c.muted })
+    ink(mut v, a.mode_label(), 24.0, y, 12.5, MONO, if a.hover == 1 { c.accent } else if a.ed.typing() { c.faint } else { c.muted })
     let count = if a.words == 1 { "1 word" } else { "${a.words} words" }
     let count_w = width(count).to_f32() * 12.5 * a.advance
     ink(mut v, count, end - 24.0 - count_w, y, 12.5, MONO, c.faint)

@@ -29,7 +29,7 @@ until then a note is called after the day and the time.
 | Ctrl E | the rendered page beside the text |
 | Ctrl N, Ctrl S, Ctrl Q | new, save, quit |
 | Ctrl Shift S | save as: a copy under another name or in another folder (`:w some name` too) |
-| Ctrl M | typing sound on or off; `:sounds` chooses one and plays it as you walk the list |
+| Ctrl M | typing sound on or off; `:sounds` chooses one and plays it as you walk the list, `:volume` opens a slider |
 | Ctrl . | focus: only the paragraph you are in stays bright |
 | Ctrl Enter | tick a task |
 | Ctrl + and Ctrl −, F11 | text size, full screen |
@@ -64,7 +64,7 @@ command.
 
 **From the board:** choose some blocks, press Ctrl J and say what you want, or type a sentence after `:`. The agent gets the
 board and what you chose. Its blocks come in while you watch, marked with its name until you take them up, and one `u` takes all
-of it back. Its answer appears in the corner. `:harness` and `:model` choose who answers, `:stop` stops it.
+of it back. Its answer appears in the corner. `:harness` and `:model` choose who answers (a few letters find a model, Tab writes it out), `:stop` stops it.
 
 **From your harness:** put `dist/bin` on your PATH and give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
 `emaki guide`). Then "look at my board" means the one you have open.
@@ -89,6 +89,9 @@ folder, the project and temporary files. Agents you run yourself have whatever r
 **Vim:** counts, `h j k l w b e W B E 0 ^ $ gg G { } f F t T ; , % * # n N`, `d c y > < gu gU g~` with motions and
 text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl R .`, `v V`, `/ ?`, `zz zt zb ZZ`.
 `j` and `k` go by the rows you see. Copied text is shared with other programs. Not there: macros, marks, named registers, block selection, `:s`.
+
+**Without Vim:** `:vim` turns its keys off, and Ctrl K, `vim` on again. Then every letter writes, Shift and the arrows select, and Ctrl C, X, V, Z, Y, A and F do
+what they do elsewhere. The board keeps its keys.
 
 **Your own keys:** `:keys` opens `keys.vim`, a plain file with lines as in a vimrc. It is read again when you save it and leave insert mode.
 

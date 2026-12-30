@@ -38,6 +38,11 @@ pub struct Editor {
     pub cur: Pos = Pos {}
     pub anchor: Pos = Pos {}
     pub mode: Mode = .Normal
+    /// Without Vim's keys: always writing, and what is selected ends before the cursor.
+    pub plain: bool = false
+    /// What the last key did, for undo: 1 wrote, 2 deleted, 0 anything else; and whether it wrote a space.
+    priv run: u8 = 0
+    priv spaced: bool = false
     /// Goes up with every change to the text.
     pub rev: u64 = 0
     pub ask: Ask = .None
@@ -95,10 +100,15 @@ pub fn Editor.lay(mut e: Editor) {
     e.boxed_margin = e.margin
 }
 
+/// Whether letters are written as they come.
+pub fn Editor.typing(e: Editor) -> bool { e.plain || e.mode is .Insert }
+/// Whether Esc has nothing left to do here.
+pub fn Editor.at_rest(e: Editor) -> bool { if e.plain { e.selection() is .None } else { e.idle() } }
 pub fn Editor.idle(e: Editor) -> bool { e.mode is .Normal && e.op == 0 && e.pend == 0 && e.count == 0 }
 
 /// One key.
 pub fn Editor.key(mut e: Editor, k: Key) {
+    if e.plain { e.plain_key(k, false); return }
     if e.idle() {
         e.marked = false
         if !e.playing { e.rec.clear(); e.rec_rev = e.rev; e.no_dot = false }
@@ -114,6 +124,7 @@ pub fn Editor.keys(mut e: Editor, s: str) { for c in s.chars() { e.key(Key { ch:
 /// Keeps the cursor on the text.
 pub fn Editor.settle(mut e: Editor) {
     if e.lines.len() == 0 { e.lines.push("") }
+    if e.plain && !(e.mode is .Visual) { e.mode = .Insert }
     e.cur = e.clamp(e.cur)
     e.anchor = e.clamp(e.anchor)
     if e.mode is .Normal && e.cur.col > 0 && e.cur.col >= e.lines[e.cur.line].len() {
@@ -208,6 +219,7 @@ priv fn Editor.put_text(mut e: Editor, p: Pos, s: str) -> Pos {
 
 /// Text at the cursor, as if typed: what is selected makes way.
 pub fn Editor.type_text(mut e: Editor, s: str) {
+    if e.plain { e.marked = false; e.run = 0 }
     if e.selection() is .Some(r) { e.touch(); e.cut(r); if r.line { e.set_lines(e.cur.line, e.cur.line, [""]); e.cur.col = 0 } }
     e.mode = .Insert
     e.goal = .None
@@ -245,12 +257,84 @@ pub fn Editor.selection(e: Editor) -> Option<Stretch> {
     let (a, b) = if e.cur.before(e.anchor) { (e.cur, e.anchor) } else { (e.anchor, e.cur) }
     match e.mode {
         .Visual => {
+            if e.plain { return if a == b { .None } else { .Some(Stretch { a, b }) } }
             let end = next_at(e.lines[b.line], b.col)
             .Some(Stretch { a, b: Pos { line: b.line, col: end } })
         }
         .VisualLine => .Some(Stretch { a, b, line: true })
         _ => .None
     }
+}
+
+// Without Vim
+
+/// One key when Vim's are switched off, as other editors take it.
+pub fn Editor.plain_key(mut e: Editor, k: Key, shift: bool) {
+    let c = k.ch
+    let was = e.cur
+    let sel = e.selection()
+    if sel is .None { e.mode = .Insert }
+    // Undo takes back a word at a time, or a run of deleting.
+    let run: u8 = if k.ctrl { 0 } else if c == K_BS || c == K_DEL { 2 } else if c >= 32 && (c < 0xF700 || c > 0xF8FF) { 1 } else { 0 }
+    if run == 0 || run != e.run || sel is .Some(_) || (e.spaced && c != ' ') { e.marked = false }
+    e.run = run
+    e.spaced = c == ' '
+    if c >= K_LEFT && c <= K_PGDN {
+        if sel is .Some(r) && !shift && !k.ctrl && (c == K_LEFT || c == K_RIGHT) { e.cur = if c == K_LEFT { r.a } else { r.b }; e.goal = .None; e.mode = .Insert }
+        else {
+            if shift && sel is .None { e.anchor = was }
+            e.insert_key(k)
+            e.mode = if shift && e.cur != e.anchor { .Visual } else { .Insert }
+        }
+    } else if k.ctrl && c != K_BS && c != K_DEL {
+        e.goal = .None
+        if c == 'a' { e.anchor = Pos {}; e.cur = e.end(); e.mode = .Visual }
+        else if c == 'c' || c == 'x' { if sel is .Some(r) { e.keep(r); if c == 'x' { e.cut(r); e.mode = .Insert } } }
+        else if c == 'z' && !shift { e.mode = .Insert; e.undo_one() }
+        else if c == 'y' || c == 'z' { e.mode = .Insert; e.redo_one() }
+        else if c == 'f' { e.ask = .Search }
+    } else if c == K_ESC { e.mode = .Insert }
+    else if c == K_TAB && (shift || (sel is .Some(r) && r.a.line != r.b.line)) { e.shift_lines(!shift) }
+    else {
+        e.goal = .None
+        if sel is .Some(r) { e.cut(r); e.mode = .Insert }
+        if sel is .None || !(c == K_BS || c == K_DEL) {
+            if k.ctrl && c == K_DEL { let to = e.word_next(was, false); if to != was { e.cut(Stretch { a: was, b: to }) } }
+            else { e.insert_key(k) }
+        }
+    }
+    e.settle()
+}
+/// The lines of the selection, or the cursor's, two cells in or out.
+priv fn Editor.shift_lines(mut e: Editor, more: bool) {
+    let (from, to) = (e.cur.line, e.cur.line)
+    if e.selection() is .Some(r) { from = r.a.line; to = if r.b.col == 0 && r.b.line > r.a.line { r.b.line - 1 } else { r.b.line } }
+    e.touch()
+    for l in from..to + 1 {
+        if more && is_blank(e.lines[l]) { continue }
+        let n = if more { 2 } else { min(2, indent_of(e.lines[l])) }
+        e.lines[l] = if more { "  ${e.lines[l]}" } else { e.lines[l][n..e.lines[l].len()].clone() }
+        if e.cur.line == l { e.cur.col = if more { e.cur.col + n } else { less(e.cur.col, n) } }
+        // What begins at the start of a line goes on beginning there.
+        if e.anchor.line == l && !(more && e.anchor.col == 0) { e.anchor.col = if more { e.anchor.col + n } else { less(e.anchor.col, n) } }
+    }
+}
+/// A click: the cursor goes to `p`. With `more` what is selected reaches there. Twice takes the word, three times the line.
+pub fn Editor.click(mut e: Editor, p: Pos, clicks: u32, more: bool) {
+    let from = if e.selection() is .Some(_) { e.anchor } else { e.cur }
+    e.run = 0
+    e.goal = .None
+    e.cur = p
+    e.anchor = if more && clicks == 1 { from } else { p }
+    if clicks == 2 {
+        if p.col > 0 && p.col >= e.lines[p.line].len() { e.cur.col = prev_at(e.lines[p.line], p.col) }
+        if e.object(false, 'w') is .Some(r) { e.anchor = r.a; e.cur = r.b }
+    } else if clicks >= 3 {
+        e.anchor = Pos { line: p.line }
+        e.cur = if p.line + 1 < e.lines.len() { Pos { line: p.line + 1 } } else { e.end() }
+    }
+    e.mode = if e.cur != e.anchor { .Visual } else { .Insert }
+    e.settle()
 }
 
 // Insert mode

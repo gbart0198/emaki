@@ -13,6 +13,8 @@ pub struct Keys {
     pub wait: u64 = 400
     /// What could not be read, with its line.
     pub wrong: Vec<str> = []
+    /// Vim's keys are switched off: only the maps for the board count.
+    pub plain: bool = false
 }
 
 /// What the keys pressed so far come to.
@@ -238,7 +240,7 @@ pub fn keys_name(keys: Vec<Key>) -> str {
 /// A key and what it does. `keys` has other ways after a comma, and keys pressed together or in turn after a space.
 pub struct Bind { pub mode: u8, pub keys: str, pub what: str, pub cmd: Cmd = .Nothing, pub own: bool = false }
 
-pub fn mode_name(mode: u8) -> str { if mode == 'n' { "normal" } else if mode == 'i' { "insert" } else if mode == 'v' { "select" } else if mode == 'o' { "after d c y" } else if mode == 'b' { "board" } else { "anywhere" } }
+pub fn mode_name(mode: u8) -> str { if mode == 'n' { "normal" } else if mode == 'i' { "insert" } else if mode == 'v' { "select" } else if mode == 'o' { "after d c y" } else if mode == 'b' { "board" } else if mode == 'p' { "writing" } else { "anywhere" } }
 
 /// The keys there are from the start, the most useful of each mode first.
 priv fn built_in() -> Vec<Bind> {
@@ -252,6 +254,8 @@ priv fn built_in() -> Vec<Bind> {
         ('n', "x, r, ~", "Delete, replace a letter, its case", .Nothing), ('n', "f, t", "To a letter on the line", .Nothing), ('n', "{, }", "By paragraphs", .Nothing), ('n', "Ctrl D, Ctrl U", "Half a page down, up", .Nothing), ('n', ">>, <<", "Indent more, less", .Nothing), ('n', "J", "Join lines", .Nothing), ('n', "zz, zt, zb", "Line to the middle, top, bottom", .Nothing),
         ('i', "Esc", "Stop writing", .Nothing), ('i', "Tab", "Indent, or a deeper list", .Nothing), ('i', "Ctrl W", "Delete the last word", .Nothing), ('i', "Ctrl U", "Delete to the start of the line", .Nothing), ('i', "Ctrl V", "Paste", .Nothing),
         ('v', "d, c, y", "Delete, change, copy", .Nothing), ('v', ">, <", "Indent more, less", .Nothing), ('v', "~, u, U", "Swap, lower, upper case", .Nothing), ('v', "iw, ip, i\"", "The word, paragraph, quote", .Nothing), ('v', "Esc", "Stop selecting", .Nothing),
+        ('p', "Shift ← →", "Select; with Ctrl by words", .Nothing), ('p', "Ctrl A", "Select all", .Nothing), ('p', "Ctrl C, Ctrl X, Ctrl V", "Copy, cut, paste", .Nothing), ('p', "Ctrl Z, Ctrl Y", "Undo, redo", .Nothing), ('p', "Ctrl F", "Find; Enter goes to the next one", .Nothing),
+        ('p', "Ctrl ←, Ctrl →", "By words", .Nothing), ('p', "Ctrl Home, Ctrl End", "Start, end of the note", .Nothing), ('p', "Ctrl Backspace, Ctrl Del", "Delete a word", .Nothing), ('p', "Tab, Shift Tab", "Indent more, less", .Nothing), ('p', "Esc", "Stop selecting, or leave the block", .Nothing),
         ('o', "iw, aw", "The word, with its space", .Nothing), ('o', "ip, ap", "The paragraph", .Nothing), ('o', "i\", i(", "Inside quotes, brackets", .Nothing),
     ]
     [Bind { mode: b.0, keys: b.1.clone(), what: b.2.clone(), cmd: b.3 } for b in all]
@@ -261,6 +265,7 @@ priv fn built_in() -> Vec<Bind> {
 pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
     let out: Vec<Bind> = []
     for m in k.maps {
+        if k.plain && m.mode != 'b' { continue }
         if mode is .Some(q) { if m.mode != q { continue } }
         // Keys in a row are told as keys, commands by what they do.
         let parts: Vec<str> = []
@@ -282,6 +287,7 @@ pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
     }
     let mine = out.len()
     for b in built_in() {
+        if b.mode != 'b' && (b.mode == 'p') != k.plain { continue }
         if mode is .Some(q) { if b.mode != q { continue } }
         // A key that was given something else to do is not shown for what it did.
         let left: Vec<str> = []

@@ -134,6 +134,8 @@ pub fn App.load_open(mut a: App, other: bool) {
     let text = a.desk.board.blocks[i].text.clone()
     if !other && text == a.ed.text() { return }
     let was = std.mem.replace(mut a.ed, Editor.of(text))
+    a.ed.plain = was.plain
+    a.ed.settle()
     a.ed.reg = was.reg.clone()
     a.ed.reg_line = was.reg_line
     a.ed.query = was.query.clone()
@@ -445,7 +447,7 @@ pub fn App.desk_down(mut a: App, x: f32, y: f32, clicks: u32, button: u8, shift:
     if a.desk.writing {
         // Inside the block being written, the pointer is the editor's.
         let b = a.desk.board.blocks[a.desk.board.at(a.desk.open) ?? 0]
-        if p.0 >= b.x && p.0 <= b.x + b.w && p.1 >= b.y && p.1 <= b.y + a.high(b) { a.point_in_text(x, y, clicks); return }
+        if p.0 >= b.x && p.0 <= b.x + b.w && p.1 >= b.y && p.1 <= b.y + a.high(b) { a.point_in_text(x, y, clicks, shift); return }
         a.stop_writing()
     }
     match a.desk.tool {

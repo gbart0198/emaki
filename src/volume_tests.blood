@@ -1,0 +1,86 @@
+namespace emaki
+
+fn kept(a: App) -> u64 { let n: u64 = 0; for o in a.out { if o is .Settings { n += 1 } }; n }
+
+test "the volume is found, moved by keys and put away" {
+    for q in ["volume", "change volume", "change key volume", "vol"] { assert find_commands(q)[0].cmd == .Volume }
+    let a = App.new()
+    assert a.volume == 60
+    play_keys(mut a, "one<esc>:volume<cr>")
+    assert a.vol.on && !a.open
+    play_keys(mut a, "l<up>")
+    assert a.volume == 70
+    play_keys(mut a, "h")
+    assert a.volume == 65
+    play_keys(mut a, "9lllll")
+    assert a.volume == 100
+    assert kept(a) > 0
+    play_keys(mut a, "0")
+    assert a.loudness() == 0
+    // From nothing it comes back at something one can hear.
+    play_keys(mut a, "m")
+    assert a.sound > 0 && a.loudness() == 60
+    play_keys(mut a, "m")
+    assert a.sound == 0 && a.loudness() == 0
+    play_keys(mut a, "3")
+    assert a.sound > 0 && a.volume == 30
+    // None of it went into the note.
+    play_keys(mut a, "<esc>")
+    assert !a.vol.on
+    assert a.ed.text() == "one"
+    // A chord closes it and does what it always does.
+    play_keys(mut a, ":volume<cr><c-k>")
+    assert !a.vol.on && a.open
+}
+
+test "the slider is dragged, and a click beside it closes it" {
+    let a = App.new()
+    a.run(.Volume)
+    let (x, y, w) = a.volume_place()
+    a.update(.Down { x: x + w - 80.0, y: y + 30.0, clicks: 1 })
+    assert a.volume == 100 && a.vol.drag
+    a.update(.Move { x: x + 60.0, y: y + 300.0 })
+    assert a.volume == 0
+    a.update(.Move { x: x + w * 0.5, y: y + 30.0 })
+    assert a.volume > 40 && a.volume < 60
+    let before = kept(a)
+    a.update(.Lift)
+    assert !a.vol.drag && kept(a) == before + 1
+    a.update(.Wheel { x, dy: -40.0 })
+    assert a.vol.on
+    a.update(.Down { x: 5.0, y: 500.0, clicks: 1 })
+    assert !a.vol.on
+}
+
+test "volumes from before there were a hundred steps" {
+    let a = App.new()
+    a.apply_settings(Settings { volume: 4 })
+    assert a.volume == 80
+    a.set_loudness(37)
+    let s = a.settings()
+    // What an older Emaki reads.
+    assert s.volume == 2
+    let b = App.new()
+    b.apply_settings(s)
+    assert b.volume == 37
+    a.set_loudness(0)
+    assert a.settings().volume == 1
+    b.apply_settings(a.settings())
+    assert b.volume == 0
+}
+
+test "glass keeps an even ground even, and blurs what is on it" {
+    let flat: Vec<u8> = []
+    for _ in 0..200 * 100 { flat.push(40); flat.push(80); flat.push(120); flat.push(255) }
+    let g = glass_pill(flat, 200, 100, 20, 20, 160, 60, 1.0, (0.0, 0.0, 0.0), 0.0)
+    assert g.len() == 160 * 60 * 4
+    for i in [0u64, 80, 4850, 9599] { assert g[i * 4] == 120 && g[i * 4 + 1] == 80 && g[i * 4 + 2] == 40 && g[i * 4 + 3] == 255 }
+    // A sharp step in the middle becomes a slope.
+    for y in 0..100 { for x in 100..200 { for ch in 0..3 { flat[(y * 200 + x) * 4 + ch] = 255 } } }
+    let s = glass_pill(flat, 200, 100, 20, 20, 160, 60, 1.0, (0.0, 0.0, 0.0), 0.0)
+    let mid = s[(30 * 160 + 80) * 4]
+    assert mid > 150 && mid < 230
+    // Partly outside the window it still answers, and without a picture nothing.
+    assert glass_pill(flat, 200, 100, -50, -50, 160, 60, 1.5, (1.0, 1.0, 1.0), 0.5).len() == 160 * 60 * 4
+    assert glass_pill([], 0, 0, 0, 0, 10, 10, 1.0, (0.0, 0.0, 0.0), 0.0).len() == 0
+}

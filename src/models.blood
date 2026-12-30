@@ -1,0 +1,126 @@
+/// The models a harness knows, as it lists them itself, and finding one by a few letters.
+namespace emaki
+
+/// `id` is what the harness is told, `name` what people call it, if it says so.
+pub struct Choice { pub id: str, pub name: str = "" }
+
+/// Only what a model's name is made of: it goes on a command line.
+pub fn model_name(s: str) -> str {
+    let m = ""
+    for c in s.chars() { if class_of(c, false) == 1 || c == '/' || c == '-' || c == '.' || c == ':' || c == '[' || c == ']' { std.text.push_char(mut m, c) } }
+    m
+}
+
+/// Claude Code has no list to ask for. The short names always mean the newest one.
+priv fn claude_models() -> Vec<Choice> {
+    [
+        Choice { id: "opus", name: "the newest Opus" }, Choice { id: "sonnet", name: "the newest Sonnet" }, Choice { id: "haiku", name: "the newest Haiku" }, Choice { id: "fable", name: "the newest Fable" }
+        Choice { id: "claude-opus-5-6" }, Choice { id: "claude-sonnet-5-6" }, Choice { id: "claude-haiku-5-5" }, Choice { id: "claude-fable-5-2" }
+    ]
+}
+pub const CLAUDE: u64 = 3
+
+/// What to ask harness `which` for its list; Claude has none.
+pub fn list_words(which: u64) -> str { if which == 2 { "--list-models" } else { "models" } }
+
+/// Reads the list as the harness prints it. Lines that are no model are left out.
+pub fn read_models(which: u64, text: str) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for l in text.replace("\r", "").split("\n") {
+        let (id, name) = ("", "")
+        if which == 1 {
+            // The name and, after a tab, what it is called.
+            let p = l.split("\t")
+            if p.len() >= 2 { id = p[0].trim().clone(); name = p[1].trim().clone() }
+        } else if which == 2 {
+            // A table: provider, model, and what it can do.
+            let p = [w.clone() for w in l.split(" ") if w.len() > 0]
+            if p.len() >= 3 && p[0] != "provider" { id = "${p[0]}/${p[1]}" }
+        } else if l.contains("/") { id = l.trim().clone() }
+        if id.len() > 0 && model_name(id) == id { out.push(Choice { id, name }) }
+    }
+    out
+}
+
+/// Of a list, those with every word of `q` in them; if there are none, those with its letters in order.
+pub fn find_models(all: Vec<Choice>, q: str) -> Vec<Entry> {
+    let (near, far): (Vec<Entry>, Vec<Entry>) = ([], [])
+    for i in 0..all.len() {
+        let e = Entry { cmd: .UseModel(i), title: all[i].id.clone(), hint: all[i].name.clone() }
+        if q.len() == 0 { near.push(move e); continue }
+        if has_words("${e.title} ${e.hint}", q) {
+            // Which letters of it were typed.
+            for w in q.split(" ") {
+                if w.len() == 0 { continue }
+                let at = hits_in(e.title, w)
+                if at.len() > 0 { for j in at[0]..at[0] + w.len() { e.hits.push(j) } }
+            }
+            near.push(move e)
+        } else { far.push(move e) }
+    }
+    if near.len() > 0 { near } else { ranked(move far, q) }
+}
+
+/// The models of the harness that answers now.
+pub fn App.choices(a: App) -> Vec<Choice> { if a.harness == CLAUDE { claude_models() } else if a.harness < a.known.len() { a.known[a.harness].clone() } else { [] } }
+
+pub fn App.model_rows(a: App) -> Vec<Entry> {
+    let q = a.launch.query.trim().clone()
+    let who = harnesses()[a.harness].0.clone()
+    let all = a.choices()
+    let out: Vec<Entry> = []
+    if q.len() == 0 { out.push(Entry { cmd: .Modelled, title: "$who uses the model it is set to", hint: if a.listing { "looking for models…" } else { "" } }) }
+    let exact = false
+    for e in find_models(all, q) { if e.title == q { exact = true }; out.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }
+    // One that is not in the list can be written out.
+    if q.len() > 0 && !exact { out.push(Entry { cmd: .Modelled, title: "$who uses \"$q\"", hint: if a.listing { "looking for models…" } else { "as written" } }) }
+    out
+}
+
+/// Opens the list with the model there is now under the bar.
+pub fn App.ask_model(mut a: App) {
+    a.list(.Model)
+    if a.harness != CLAUDE { a.out.push(.Models) }
+    a.show_model()
+}
+priv fn App.show_model(mut a: App) {
+    let now = a.model()
+    if now.len() == 0 { a.refind(); return }
+    for i in 0..a.launch.found.len() { if a.launch.found[i].title == now { a.launch.sel = i; a.launch.top = less(i + 1, SHOWN); return } }
+}
+/// A list has come in. What is being typed stays, and the bar stays on its entry.
+pub fn App.take_models(mut a: App, which: u64, move new: Vec<Choice>) {
+    while a.known.len() <= which { a.known.push([]) }
+    let first = a.known[which].len() == 0
+    a.known[which] = new
+    if !a.open || !(a.launch.list is .Model) || a.harness != which { return }
+    let on = if a.launch.sel < a.launch.found.len() { a.launch.found[a.launch.sel].title.clone() } else { "" }
+    a.refind()
+    if first && a.launch.query.len() == 0 { a.show_model(); return }
+    a.launch.sel = 0
+    for i in 0..a.launch.found.len() { if a.launch.found[i].title == on { a.launch.sel = i } }
+    a.launch.top = max(less(a.launch.sel + 1, SHOWN), min(a.launch.top, a.launch.sel))
+}
+
+pub fn App.use_model(mut a: App, id: str) {
+    while a.models.len() <= a.harness { a.models.push("") }
+    a.models[a.harness] = model_name(id)
+    a.out.push(.Settings)
+    a.say(if id.len() > 0 { "${harnesses()[a.harness].0} uses $id" } else { "${harnesses()[a.harness].0} uses the model it is set to" })
+}
+/// Tab writes out the entry under the bar.
+pub fn App.complete_model(mut a: App) -> bool {
+    if a.launch.sel >= a.launch.found.len() { return false }
+    let e = a.launch.found[a.launch.sel]
+    if !(e.cmd is .UseModel(_)) || e.title == a.launch.query { return false }
+    let id = e.title.clone()
+    a.launch.query = id.clone()
+    a.launch.whole = false
+    a.refind()
+    a.launch.sel = 0
+    a.launch.top = 0
+    for i in 0..a.launch.found.len() { if a.launch.found[i].title == id { a.launch.sel = i } }
+    true
+}
+/// While the list is open: whether more is on its way may have changed.
+pub fn App.refind_models(mut a: App) { if a.open && a.launch.list is .Model { a.refind() } }

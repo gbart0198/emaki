@@ -28,7 +28,7 @@ pub enum Msg {
 }
 
 /// What the main loop does for it.
-pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, Told, PickSaveDir, Name { path: str }, FullScreen, Quit }
+pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<u64> }, StopAgent, Models, Bring { files: str, x: f32, y: f32 }, Save, Copy(str), Paste, ReadNotes, Load(str), Delete, Folder, Open(str), Settings, Keys, Look, Fetch, Ignore, Told, PickSaveDir, Name { path: str }, FullScreen, Quit }
 
 @derive(Copy, Eq) pub enum List { Commands, Notes, Sounds, Naming, Scaling, Asking, Harness, Model, Binds, Saving }
 
@@ -48,8 +48,11 @@ pub struct App {
     pub sound: u64 = 1
     /// The one Ctrl M goes back to.
     pub sound_was: u64 = 1
-    /// 1 to 5.
-    pub volume: u64 = 3
+    /// How loud the keys are, of 100.
+    pub volume: u64 = 60
+    pub vol: Volume = Volume {}
+    /// Whether the text has Vim's keys.
+    pub vim: bool = true
     pub focus: bool = false
     pub split: bool = false
     pub open: bool = false
@@ -65,6 +68,9 @@ pub struct App {
     pub harness_there: Vec<bool> = []
     /// The model of each harness, or nothing for its own choice.
     pub models: Vec<str> = []
+    /// The models each harness said it has, and whether one is being asked right now.
+    pub known: Vec<Vec<Choice>> = []
+    pub listing: bool = false
     /// For taking a picture of the board: no bar, no pointer, and a number on every block.
     pub still: bool = false
     pub later: Vec<Msg> = []
@@ -213,6 +219,7 @@ pub fn App.follow_page(mut a: App) {
 }
 
 pub fn App.refit(mut a: App) {
+    if a.ed.plain == a.vim { a.ed.plain = !a.vim; a.ed.settle() }
     let g = a.place()
     a.ed.cols = g.cols
     a.ed.margin = (g.text_x - 2.0) / g.cell
@@ -224,10 +231,11 @@ pub fn App.refit(mut a: App) {
 pub fn App.say(mut a: App, s: str) { a.toast = s.clone(); a.toast_on = true }
 
 /// Which mode the keys are in, also while one of them waits.
-pub fn App.mode_now(a: App) -> u8 { if a.desk.shown && !a.desk.writing { 'b' } else { match a.ed.mode { .Insert => 'i', .Normal => 'n', _ => 'v' } } }
+pub fn App.mode_now(a: App) -> u8 { if a.desk.shown && !a.desk.writing { 'b' } else if !a.vim { 'p' } else { match a.ed.mode { .Insert => 'i', .Normal => 'n', _ => 'v' } } }
 /// What it is called at the bottom.
 pub fn App.mode_label(a: App) -> str {
     if a.desk.shown && !a.desk.writing { return "board · ${["pointer", "writing", "marker", "highlighter", "eraser", "arrow", "hand"][a.tool_at()]}" }
+    if !a.vim { return if a.ed.selection() is .Some(_) { "selecting" } else { "writing" } }
     match a.ed.mode { .Normal => "normal", .Insert => "insert", .Visual => "select", .VisualLine => "select lines" }
 }
 pub fn App.tool_at(a: App) -> u64 { match a.desk.tool { .Pick => 0, .Write => 1, .Marker => 2, .Highlighter => 3, .Eraser => 4, .Connect => 5, .Hand => 6 } }
@@ -243,7 +251,7 @@ pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
 
 /// Whether a command is what is on now.
 pub fn App.is_on(a: App, c: Cmd) -> bool {
-    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.sound > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .Snap => a.snap, .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.loudness() > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .Snap => a.snap, .Vim => a.vim, .UseModel(_) => a.model_of(c) == a.model(), .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
 }
 
 /// Another note takes the place of this one.
@@ -275,13 +283,14 @@ pub fn App.show(mut a: App, path: str, text: str, board: Option<SavedBoard>) {
     a.tally()
 }
 
-pub fn App.is_dragging(a: App) -> bool { a.dragging || !(a.desk.act is .None) }
+pub fn App.is_dragging(a: App) -> bool { a.dragging || a.vol.drag || !(a.desk.act is .None) }
 pub fn App.unsaved(a: App) -> bool { a.ed.rev != a.saved || a.desk.rev != a.desk.saved }
 
 pub fn App.tally(mut a: App) { if a.words_rev != a.ed.rev { a.words = word_count(a.ed.lines); a.words_rev = a.ed.rev } }
 
 pub fn App.start_launch(mut a: App, commands: bool) { a.list(if commands { .Commands } else { .Notes }) }
 pub fn App.list(mut a: App, list: List) {
+    a.close_volume()
     a.open = true
     a.search = .None
     a.launch = Launch { list }
@@ -290,7 +299,7 @@ pub fn App.list(mut a: App, list: List) {
     // The sound there is now is the one to start from.
     if list is .Sounds { a.launch.sel = a.sound }
 }
-pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), .Saving => a.save_rows(), _ => [] }
+pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), .Saving => a.save_rows(), .Model => a.model_rows(), _ => [] }
     for e in mut a.launch.found { if e.cmd is .Update { let t = a.renew.title(); if t != e.title { e.title = t; e.hits = [] } } }
     let q = a.launch.query.trim().clone()
     let who = harnesses()[a.harness].0.clone()
@@ -299,7 +308,6 @@ pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands
     match a.launch.list {
         .Naming => a.launch.found.push(Entry { cmd: .Named, title: if q.len() > 0 { "Call it \"$q\"" } else { "No name" } })
         .Scaling => a.launch.found.push(Entry { cmd: .Scaled, title: if q.len() > 0 { "One step is $q" } else { "No scale" }, hint: if q.len() > 0 { "" } else { "such as 1 m" } })
-        .Model => a.launch.found.push(Entry { cmd: .Modelled, title: if q.len() > 0 { "$who uses $q" } else { "$who uses the model it is set to" }, hint: "as provider/model" })
         .Asking => { if q.len() > 0 { a.launch.found.push(Entry { cmd: .AskAt, title: "Ask $who", hint: about }) } }
         // Words that are no command may be meant for the agent.
         .Commands => { if typed_name(q) is .Some(n) { let all: Vec<Entry> = [Entry { cmd: .SaveTyped, title: "Save as $n.md" }]; for e in a.launch.found { all.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }; a.launch.found = all } else if q.contains(" ") { a.launch.found.push(Entry { cmd: .AskAt, title: "Ask $who: $q", hint: about }) } }
@@ -323,18 +331,21 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Accept => { a.remember(); for b in mut a.desk.board.blocks { b.by = "" }; for r in mut a.desk.board.arrows { r.by = "" } }
         .KeepAnswer => { if a.agent.said.len() > 0 && a.agent.note == a.path { a.keep_answer() } else { a.say("There is no answer to keep") } }
         .Harness => { a.list(.Harness); return }
-        .Model => { a.list(.Model); a.launch.query = a.model(); a.refind(); return }
-        .Modelled => { while a.models.len() <= a.harness { a.models.push("") }; a.models[a.harness] = a.launch.query.trim().clone(); a.out.push(.Settings) }
+        .Model => { a.ask_model(); return }
+        .Modelled => { let q = a.launch.query.trim().clone(); a.use_model(q) }
+        .UseModel(_) => { let id = a.model_of(c); a.use_model(id) }
+        .Vim => { a.set_vim(!a.vim); a.say(if a.vim { "Vim keys are on" } else { "Vim keys are off. Ctrl K has the commands" }) }
         .With(i) => { a.harness = i; a.say("${harnesses()[i].0} answers from now on") }
         .Project => a.out.push(.PickProject)
         .SeeAll => { if !a.desk.shown { a.flip() }; a.desk.picked = []; a.see_all() }
         .Preview => { if a.desk.shown { a.flip(); a.split = false }; a.split = !a.split; a.refit(); a.follow(.None) }
         .Focus => { a.focus = !a.focus; a.follow(.None); a.scroll = if a.focus { a.scroll } else { hi(a.scroll, 0.0) } }
-        .Sound => { a.choose_sound(if a.sound > 0 { 0 } else { a.sound_was }) }
+        .Sound => a.toggle_sound()
+        .Volume => { a.open_volume(); return }
         .Sounds => { a.list(.Sounds); return }
         .Voice(i) => a.choose_sound(i)
-        .Louder => { if a.sound == 0 { a.sound = a.sound_was }; a.volume = min(5, a.volume + 1); a.say("Typing sound ${a.volume} of 5") }
-        .Softer => { a.volume = max(1, less(a.volume, 1)); a.say("Typing sound ${a.volume} of 5") }
+        .Louder => { if a.sound == 0 { a.sound = a.sound_was }; a.volume = min(100, a.volume + 10); a.say("Typing sound ${a.volume} of 100") }
+        .Softer => { a.volume = max(10, less(a.volume, 10)); a.say("Typing sound ${a.volume} of 100") }
         .Dusk => a.theme = .Dusk
         .Paper => a.theme = .Paper
         .Night => a.theme = .Night
@@ -363,12 +374,13 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Line(n) => { a.ed.cur = Pos { line: less(n, 1) }; a.ed.settle(); a.follow(.Some(0.4)) }
         .Note(i) => { if i < a.notes.len() { let p = a.notes[i].path.clone(); if p != a.path { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(p)) } } }
     }
-    match c { .Preview | .Updates | .Snap | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
+    match c { .Preview | .Updates | .Snap | .Vim | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
 }
 priv fn App.resize(mut a: App, z: f32) { a.zoom = std.f32.round(z * 10.0) / 10.0; a.refit(); a.follow(.Some(0.4)) }
 
 pub fn App.choose_sound(mut a: App, i: u64) {
-    if i > 0 { a.sound_was = i }
+    // A sound that is chosen is one to hear.
+    if i > 0 { a.sound_was = i; if a.volume == 0 { a.volume = 60 } }
     a.sound = i
     a.say(if i == 0 { "Typing sound off" } else { "Typing sound: ${voices()[i].name}" })
 }
@@ -383,6 +395,17 @@ pub fn App.whole_text(a: App) -> str {
     for b in a.desk.board.blocks { if b.id == MAIN && b.text.len() > 0 { out.push(b.text.clone()) } }
     for b in a.desk.board.blocks { if b.id != MAIN && b.text.len() > 0 { out.push(b.text.clone()) } }
     std.text.join(out, "\n\n")
+}
+/// Which model an entry of the list stands for.
+priv fn App.model_of(a: App, c: Cmd) -> str { let all = a.choices(); if c is .UseModel(i) && i < all.len() { all[i].id.clone() } else { "" } }
+pub fn App.set_vim(mut a: App, on: bool) {
+    a.vim = on
+    a.keys.plain = !on
+    a.marked = false
+    a.ed.clear_pending()
+    a.ed.plain = !on
+    a.ed.mode = if on && !a.desk.writing && !a.ed.is_empty() { .Normal } else { .Insert }
+    a.ed.settle()
 }
 pub fn App.model(a: App) -> str { if a.harness < a.models.len() { a.models[a.harness].clone() } else { "" } }
 /// Asks for the name of the chosen block, or the label of the chosen arrow.
@@ -437,8 +460,9 @@ priv fn shortcut(k: Key, shift: bool) -> Option<Cmd> {
 
 /// Which maps count now; 0 for none: in the launcher, the search line, and where a command waits for a letter, as after f.
 priv fn App.key_mode(a: App) -> u8 {
-    if a.open || a.search is .Some(_) { return 0 }
+    if a.open || a.vol.on || a.search is .Some(_) { return 0 }
     if a.desk.shown && !a.desk.writing { return 'b' }
+    if !a.vim { return 0 }
     match a.ed.mode { .Insert => 'i', .Visual | .VisualLine => if a.ed.pend != 0 { 0 } else { 'v' }, .Normal => if a.ed.pend != 0 { 0 } else if a.ed.op != 0 { 'o' } else { 'n' } }
 }
 /// What waits to be written, to show it meanwhile.
@@ -460,7 +484,7 @@ priv fn App.key(mut a: App, k: Key, shift: bool) {
         a.out.push(.Tap(tap_of(k.ch)))
     }
     // Chords with Shift, and keys without a map, go straight on.
-    if a.keys.maps.len() == 0 || (k.ctrl && shift) { a.play_waiting(true); a.act(k, shift); return }
+    if a.keys.maps.len() == 0 || (shift && (k.ctrl || !a.vim)) { a.play_waiting(true); a.act(k, shift); return }
     a.waiting.push(k)
     a.waits += 1
     a.play_waiting(false)
@@ -504,6 +528,7 @@ pub fn App.play_steps(mut a: App) {
 
 /// What a key does when no map is in the way.
 priv fn App.act(mut a: App, k: Key, shift: bool) {
+    if a.vol.on { if a.volume_key(k) { return } }
     if k.ctrl && (k.ch == 'k' || (k.ch == 'p' && shift)) {
         if a.open && a.launch.list is .Commands { a.open = false } else { a.start_launch(true) }
         return
@@ -518,14 +543,14 @@ priv fn App.act(mut a: App, k: Key, shift: bool) {
         return
     }
     if shortcut(k, shift) is .Some(c) { a.run(c); return }
-    if a.search is .Some(_) { a.search_key(k); return }
+    if a.search is .Some(_) { a.search_key(k, shift); return }
     // Esc puts an answer away first.
-    if k.ch == K_ESC && a.answered() && (a.ed.idle() || (a.desk.shown && !a.desk.writing)) { a.agent.said_on = false; return }
+    if k.ch == K_ESC && a.answered() && (a.ed.at_rest() || (a.desk.shown && !a.desk.writing)) { a.agent.said_on = false; return }
     if a.desk.shown && !a.desk.writing { a.desk_key(k, shift); return }
     // On the board Esc leaves the block once the editor has nothing to leave itself.
-    if a.desk.writing && k.ch == K_ESC && a.ed.idle() { a.stop_writing(); return }
+    if a.desk.writing && k.ch == K_ESC && a.ed.at_rest() { a.stop_writing(); return }
     let (rev, yanks) = (a.ed.rev, a.ed.yanks)
-    a.ed.key(k)
+    if a.vim { a.ed.key(k) } else { a.ed.plain_key(k, shift) }
     if a.ed.mode is .Insert || k.ch == K_ESC { a.marked = false } else if !k.ctrl && (k.ch == 'n' || k.ch == 'N' || k.ch == '*' || k.ch == '#') { a.marked = true }
     if a.ed.yanks != yanks { let t = a.ed.clip(); a.out.push(.Copy(t)) }
     if a.ed.rev != rev { a.tally() }
@@ -568,6 +593,7 @@ priv fn App.launch_key(mut a: App, k: Key) {
         if a.launch.sel < n { let c = a.launch.found[a.launch.sel].cmd; if c is .Nothing { return }; a.open = false; a.run(c) }
         return
     }
+    if k.ch == K_TAB && a.launch.list is .Model && a.complete_model() { return }
     let step: i64 = if k.ch == K_DOWN || k.ch == K_TAB || (k.ctrl && k.ch == 'n') || (k.ctrl && k.ch == 'j') { 1 } else if k.ch == K_UP || (k.ctrl && k.ch == 'p') { -1 } else { 0 }
     if step != 0 {
         if n > 0 { a.launch.sel = if step > 0 { (a.launch.sel + 1) % n } else { (a.launch.sel + n - 1) % n } }
@@ -587,8 +613,11 @@ priv fn App.launch_key(mut a: App, k: Key) {
     a.refind()
 }
 
-priv fn App.search_key(mut a: App, k: Key) {
+priv fn App.search_key(mut a: App, k: Key, shift: bool) {
     let q = a.search ?? ""
+    // Without Vim there is no n: Enter goes on to the next one, and Esc stays there.
+    if !a.vim && k.ch == K_ESC { a.search = .None; a.marked = false; return }
+    if !a.vim && k.ch == K_ENTER { a.ed.find_next(!shift); a.ed.settle(); a.search_from = a.ed.cur; a.follow(.None); return }
     if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) || (k.ch == K_BS && q.len() == 0) { a.search = .None; a.ed.query = ""; a.ed.cur = a.search_from; a.ed.settle(); a.follow(.None); return }
     if k.ch == K_ENTER { a.search = .None; return }
     let next = edited(q, k)
@@ -604,7 +633,7 @@ priv fn App.search_key(mut a: App, k: Key) {
 /// Text from the clipboard, wherever the caret is.
 pub fn App.paste(mut a: App, s: str) {
     if a.open && a.launch.list is .Saving { a.launch.query = "${if a.launch.whole { "" } else { a.launch.query.clone() }}${s.replace("\r", "").replace("\n", " ").trim()}"; a.launch.whole = false; return }
-    if a.open { a.launch.query = "${a.launch.query}${s.replace("\r", "").replace("\n", " ")}"; a.launch.sel = 0; a.launch.top = 0; a.refind(); return }
+    if a.open { a.launch.query = "${if a.launch.whole { "" } else { a.launch.query.clone() }}${s.replace("\r", "").replace("\n", " ")}"; a.launch.sel = 0; a.launch.top = 0; a.refind(); return }
     if a.search is .Some(q) { let next = "$q${s.replace("\r", "").replace("\n", " ")}"; a.ed.query = next.clone(); a.search = .Some(next); a.ed.find_next(true); a.ed.settle(); return }
     if a.desk.shown && !a.desk.writing { let (x, y) = a.free_place(); a.new_text(x, y, CARD_W) }
     a.ed.type_text(s)
@@ -633,7 +662,7 @@ priv fn App.pos_at(a: App, x: f32, y: f32) -> Pos {
     let (size, row) = size_of(b.kind)
     let r = min((hi(ty - b.y, 0.0) / row).to_u64(), b.rows.len() - 1)
     let cell = size * a.advance * zoom
-    Pos { line, col: byte_at(a.ed.lines[line], b.rows[r], std.f32.floor((x - left) / cell + (if a.ed.mode is .Insert { 0.5 } else { 0.0 })).to_i64()) }
+    Pos { line, col: byte_at(a.ed.lines[line], b.rows[r], std.f32.floor((x - left) / cell + (if a.ed.typing() { 0.5 } else { 0.0 })).to_i64()) }
 }
 
 /// How high the card with an agent's answer is.
@@ -655,8 +684,17 @@ priv fn App.entry_at(a: App, x: f32, y: f32) -> Option<u64> {
 }
 
 /// The pointer goes down in the text of the editor.
-pub fn App.point_in_text(mut a: App, x: f32, y: f32, clicks: u32) {
+pub fn App.point_in_text(mut a: App, x: f32, y: f32, clicks: u32, shift: bool) {
     a.search = .None
+    if !a.vim {
+        let p = a.pos_at(x, y)
+        a.ed.click(p, clicks, shift)
+        a.dragging = clicks == 1
+        a.beat += 1
+        a.blinks = 0
+        a.lit = true
+        return
+    }
     if a.ed.mode is .Visual | .VisualLine { a.ed.mode = .Normal }
     a.ed.cur = a.pos_at(x, y)
     a.ed.settle()
@@ -678,6 +716,7 @@ pub fn App.update(mut a: App, move m: Msg) {
         .Typed(s) => { for c in s.chars() { if c >= 32 { a.key(Key { ch: c }, false) } } }
         .Released => { a.desk.space = false; if a.held != 0 { a.held = 0; a.out.push(.Tap(.Release)) } }
         .Down { x, y, clicks, button, shift } => {
+            if a.vol.on { if button == 0 { a.volume_down(x, y) }; return }
             if a.open {
                 if button != 0 { return }
                 let (lx, ly, lw) = a.launch_place()
@@ -705,9 +744,10 @@ pub fn App.update(mut a: App, move m: Msg) {
                 for l in a.page.links { if px >= l.x && px <= l.x + l.w && py >= l.y && py <= l.y + l.h { a.out.push(.Open(l.url.clone())) } }
                 return
             }
-            a.point_in_text(x, y, clicks)
+            a.point_in_text(x, y, clicks, shift)
         }
         .Move { x, y, free } => {
+            if a.vol.on { if a.vol.drag { a.volume_drag(x) }; return }
             a.hover = if a.open || a.is_dragging() { 0 } else { a.hovered(x, y) }
             if a.hover > 0 { a.tip = a.hover }
             if a.open { if a.entry_at(x, y) is .Some(i) { a.launch.sel = i } }
@@ -720,8 +760,9 @@ pub fn App.update(mut a: App, move m: Msg) {
                 a.follow(.None)
             }
         }
-        .Lift => { a.dragging = false; a.desk_lift() }
+        .Lift => { if a.vol.drag { a.vol.drag = false; a.out.push(.Settings) }; a.dragging = false; a.desk_lift() }
         .Wheel { x, dy, y, dx, ctrl, shift } => {
+            if a.vol.on { a.volume_wheel(dy); return }
             if !a.open && a.on_card(x, y) { a.agent.scroll = lo(hi(a.agent.scroll + dy, 0.0), hi(a.agent.page.h + 84.0 - a.card_high(), 0.0)); return }
             let g = a.place()
             if a.open {
@@ -739,7 +780,8 @@ pub fn App.update(mut a: App, move m: Msg) {
             a.h = h
             if focused != a.focused { a.focused = focused; a.beat += 1; a.blinks = 0; a.lit = true; a.held = 0; if !focused { a.desk_lift(); a.desk.space = false; a.dragging = false; a.out.push(.Save) } }
             if !focused { a.play_waiting(true) }
-            if resized { a.refit(); a.follow(.None) }
+            // The glass was made for the window as it was.
+            if resized { a.close_volume(); a.refit(); a.follow(.None) }
         }
         .Reveal => { if a.desk.fresh.len() > 0 { let _ = (try a.desk.fresh.remove(0)).ok() } }
         .Pulse => a.agent.time += 1

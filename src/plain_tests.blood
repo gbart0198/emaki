@@ -1,0 +1,190 @@
+namespace emaki
+
+fn tap_key(mut a: App, ch: u32, ctrl: bool, shift: bool) { a.update(.Key { k: Key { ch, ctrl }, shift, alt: false }); a.update(.Released) }
+fn plain_app(text: str) -> App { let a = App.new(); a.run(.Vim); play_keys(mut a, text); a }
+fn picked(a: App) -> str { if a.ed.selection() is .Some(r) { a.ed.get(r) } else { "" } }
+
+test "without vim every letter writes, and commands are behind Ctrl K" {
+    let a = App.new()
+    assert a.vim
+    play_keys(mut a, ":")
+    assert !a.open
+    play_keys(mut a, "<esc>:vim<cr>")
+    assert !a.vim && a.is_on(.Vim) == false
+    play_keys(mut a, "<esc>ihjkl:/")
+    assert a.ed.text() == "ihjkl:/:" || a.ed.text() == ":ihjkl:/"
+    play_keys(mut a, "<c-k>vim<cr>")
+    assert a.vim && a.ed.mode is .Normal
+    // It is kept.
+    a.run(.Vim)
+    let b = App.new()
+    b.apply_settings(a.settings())
+    assert !b.vim && b.ed.typing()
+    b.apply_settings(Settings {})
+    assert b.vim
+}
+
+test "without vim: selecting with shift, and what is written takes its place" {
+    let a = plain_app("one two three")
+    tap_key(mut a, K_LEFT, true, true)
+    assert picked(a) == "three"
+    play_keys(mut a, "four")
+    assert a.ed.text() == "one two four"
+    // The arrows leave a selection at its ends.
+    tap_key(mut a, K_LEFT, true, true)
+    tap_key(mut a, K_LEFT, false, false)
+    assert a.ed.cur.col == 8 && a.ed.selection() is .None
+    tap_key(mut a, K_HOME, false, true)
+    assert picked(a) == "one two "
+    tap_key(mut a, K_BS, false, false)
+    assert a.ed.text() == "four"
+    tap_key(mut a, 'a', true, false)
+    assert picked(a) == "four"
+    tap_key(mut a, 'x', true, false)
+    assert a.ed.text() == ""
+    a.paste("four\nfive")
+    assert a.ed.text() == "four\nfive"
+    // Esc only lets go of what is selected.
+    tap_key(mut a, 'a', true, false)
+    play_keys(mut a, "<esc>!")
+    assert a.ed.text() == "four\nfive!"
+}
+
+test "without vim: undo goes by words, and redo comes back" {
+    let a = plain_app("one two")
+    tap_key(mut a, 'z', true, false)
+    assert a.ed.text() == "one "
+    tap_key(mut a, 'z', true, false)
+    assert a.ed.text() == ""
+    tap_key(mut a, 'y', true, false)
+    tap_key(mut a, 'z', true, true)
+    assert a.ed.text() == "one two"
+    play_keys(mut a, "<bs><bs>")
+    tap_key(mut a, 'z', true, false)
+    assert a.ed.text() == "one two"
+    // Writing after an undo is a step of its own.
+    play_keys(mut a, "x")
+    tap_key(mut a, 'z', true, false)
+    assert a.ed.text() == "one two"
+    a.paste(" three")
+    tap_key(mut a, 'z', true, false)
+    assert a.ed.text() == "one two"
+}
+
+test "without vim: tab indents what is selected" {
+    let a = plain_app("one<cr>two<cr>three")
+    tap_key(mut a, 'a', true, false)
+    tap_key(mut a, K_TAB, false, false)
+    assert a.ed.text() == "  one\n  two\n  three"
+    tap_key(mut a, K_TAB, false, true)
+    assert a.ed.text() == "one\ntwo\nthree"
+    assert picked(a) == "one\ntwo\nthree"
+}
+
+test "without vim: the mouse selects words and lines, and shift goes on from there" {
+    let a = plain_app("one two three<cr>four")
+    let g = a.place()
+    let (x, y) = (g.text_x + g.cell * 5.2, g.top + 15.0)
+    a.update(.Down { x, y, clicks: 2 })
+    a.update(.Lift)
+    assert picked(a) == "two"
+    a.update(.Down { x, y, clicks: 3 })
+    a.update(.Lift)
+    assert picked(a) == "one two three\n"
+    a.update(.Down { x: g.text_x, y, clicks: 1 })
+    a.update(.Lift)
+    assert picked(a) == ""
+    a.update(.Down { x: g.text_x + g.cell * 3.0, y, clicks: 1, shift: true })
+    a.update(.Lift)
+    assert picked(a) == "one"
+}
+
+test "without vim: finding, and the board" {
+    let a = plain_app("one two one two")
+    tap_key(mut a, K_HOME, false, false)
+    tap_key(mut a, 'f', true, false)
+    assert a.search is .Some(_)
+    play_keys(mut a, "two")
+    assert a.ed.cur.col == 4
+    play_keys(mut a, "<cr>")
+    assert a.ed.cur.col == 12
+    tap_key(mut a, K_ENTER, false, true)
+    assert a.ed.cur.col == 4
+    play_keys(mut a, "<esc>X")
+    assert a.ed.text() == "one Xtwo one two"
+    // The board keeps its keys; one Esc leaves a block, and the page is there to write on again.
+    play_keys(mut a, "<c- >")
+    assert a.desk.shown
+    play_keys(mut a, "o")
+    assert a.desk.writing
+    play_keys(mut a, "hi")
+    assert a.ed.text() == "hi"
+    play_keys(mut a, "<esc>")
+    assert !a.desk.writing
+    play_keys(mut a, "<c- >")
+    assert !a.desk.shown && a.ed.typing() && a.ed.mode is .Insert
+}
+
+test "without vim: own keys for writing rest, those for the board do not" {
+    let a = App.new()
+    a.keys = read_keys("imap jj <Esc>\nbmap q :marker<CR>")
+    a.run(.Vim)
+    play_keys(mut a, "jj")
+    assert a.ed.text() == "jj" && a.waiting.len() == 0
+    for b in a.keys.binds(.None) { assert b.mode == 0 || b.mode == 'b' || b.mode == 'p' }
+    play_keys(mut a, "<c- >q")
+    assert a.desk.tool is .Marker
+    a.run(.Vim)
+    for b in a.keys.binds(.None) { assert b.mode != 'p' }
+}
+
+test "the lists of models as they are printed" {
+    let o = read_models(0, "claude-agent/claude-fable-5-2[1m]\r\nopenai/gpt-6.2-astra\r\n\r\nsome warning / with words\r\n")
+    assert o.len() == 2 && o[0].id == "claude-agent/claude-fable-5-2[1m]"
+    let g = read_models(1, "Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\n")
+    assert g.len() == 1 && g[0].id == "gemini-4-neon-high" && g[0].name == "Gemini Neon (High)"
+    let p = read_models(2, "provider       model              context  max-out  thinking  images\nanthropic      claude-fable-5     1M       128K     yes       yes   \n")
+    assert p.len() == 1 && p[0].id == "anthropic/claude-fable-5"
+    assert model_name("a/b \"& del") == "a/bdel"
+}
+
+test "a model is found by a few letters" {
+    let a = App.new()
+    a.take_models(0, [Choice { id: "openai/gpt-6.2" }, Choice { id: "anthropic/claude-opus-5-6" }, Choice { id: "anthropic/claude-sonnet-5-6" }])
+    a.run(.Model)
+    assert a.launch.found.len() == 4
+    play_keys(mut a, "son")
+    assert a.launch.found[0].title == "anthropic/claude-sonnet-5-6"
+    // Tab writes it out, Enter takes it.
+    a.update(.Key { k: Key { ch: K_TAB }, shift: false, alt: false })
+    assert a.launch.query == "anthropic/claude-sonnet-5-6" && a.launch.found.len() == 1
+    play_keys(mut a, "<cr>")
+    assert a.model() == "anthropic/claude-sonnet-5-6" && !a.open
+    // Next time the bar is on it.
+    a.run(.Model)
+    assert a.is_on(a.launch.found[a.launch.sel].cmd)
+    // Words in any order, and one that is in no list.
+    play_keys(mut a, "opus anth")
+    assert a.launch.found[0].title == "anthropic/claude-opus-5-6"
+    play_keys(mut a, "<c-u>my/own-1<cr>")
+    assert a.model() == "my/own-1"
+    a.run(.Model)
+    play_keys(mut a, "<up><down><cr>")
+    assert a.model() == ""
+    // Claude's are known without asking.
+    a.harness = CLAUDE
+    a.run(.Model)
+    play_keys(mut a, "opus<cr>")
+    assert a.model() == "opus"
+}
+
+test "a list that comes in late leaves what is typed alone" {
+    let a = App.new()
+    a.run(.Model)
+    play_keys(mut a, "gpt")
+    a.take_models(0, [Choice { id: "x/other" }, Choice { id: "openai/gpt-6.2" }])
+    assert a.launch.query == "gpt"
+    let there = false
+    for e in a.launch.found { if e.title == "openai/gpt-6.2" { there = true } }
+    assert there
+}

@@ -80,6 +80,7 @@ priv fn when_changed(path: str) -> i64 needs { std.sys.Fs } { if (try std.sys.Fs
 priv fn take_keys(mut a: App, again: bool) needs { std.sys.Fs } {
     a.play_waiting(true)
     a.keys = read_keys(std.sys.Fs.read_text(a.keys_path) ?? "")
+    a.keys.plain = !a.vim
     let n = a.keys.wrong.len()
     if n > 0 { a.say("Your keys, ${a.keys.wrong[0]}${if n > 1 { " (and ${n - 1} more)" } else { "" }}") } else if again { a.say("Your keys are set") }
 }
@@ -244,8 +245,7 @@ priv fn program_of(name: str) -> str needs { Native } {
 /// How each harness is started for one question: it may use the emaki command and read, and with a project folder change files there.
 priv fn harness_line(which: u64, program: str, model: str, folder: str, here: str, question: str, project: str) -> str needs { Native } {
     // Only what a model's name is made of reaches the command line.
-    let m = ""
-    for c in model.chars() { if class_of(c, false) == 1 || c == '/' || c == '-' || c == '.' || c == ':' { std.text.push_char(mut m, c) } }
+    let m = model_name(model)
     if which == 0 {
         let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"$folder*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project.len() > 0 { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
         Native.env("OPENCODE_CONFIG_CONTENT", "{\"permissions\":[$rules]}")
@@ -348,6 +348,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let taps: Vec<str> = []
     let marks: Vec<str> = []
     let film_held: u64 = 0
+    let bare_since: u64 = 0
     let awaiting = false
     if filmed { a.film.on = true; if beats.len() > 0 && beats[0].1 is .Title(s) { a.film.title = s.clone(); a.film.title_on = true }; a.film.x = 640.0; a.film.y = 900.0; a.update(.Size { w: 1280.0, h: 720.0, focused: true }) }
     let still_at: u64 = 0
@@ -372,6 +373,11 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     a.renew.installed = !trial && (std.sys.Fs.exists("$here/unins000.exe") ?? false)
     let fetching: Option<std.sys.IoChild> = .None
     let fetch_to = ""
+    // A harness that is asked for its models, and those that have answered since the start.
+    let asked_child: Option<std.sys.IoChild> = .None
+    let asked_which: u64 = 0
+    let lists: Vec<u64> = []
+    let shelf = if trial { dir.clone() } else { home.clone() }
     let next_look: u64 = 0
     let temp = folder(4)
     let named = ""
@@ -442,6 +448,13 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             } else { r.request_quit() }
             r.wake_now()
         }
+        // The glass of the slider is made of the window as it looks without it, which takes a moment to be drawn.
+        if a.vol.on && !a.vol.ready {
+            let now = std.sys.Clock.now() / 1000000
+            if bare_since == 0 { bare_since = max(now, 1); r.invalidate(ui.app.MAIN) }
+            else if now > bare_since + 45 { make_glass(mut a, mut r); a.vol.ready = true; bare_since = 0; r.invalidate(ui.app.MAIN) }
+            r.wake_now()
+        } else { bare_since = 0 }
         let work = std.mem.replace(mut a.out, [])
         for o in move work {
             match move o {
@@ -573,6 +586,20 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                         } else { let _ = (try std.sys.Fs.remove(question_file)).ok(); a.say("${h.0} did not start") }
                     }
                 }
+                .Models => {
+                    let which = a.harness
+                    let name = harnesses()[which].1.clone()
+                    // The list of last time shows at once; a new one is asked for once after every start.
+                    if which >= a.known.len() || a.known[which].len() == 0 { let old = read_models(which, std.sys.Fs.read_text("$shelf/models-$name.txt") ?? ""); if old.len() > 0 { a.take_models(which, old) } }
+                    let program = program_of(name)
+                    if program.len() > 0 && !lists.contains(which) && !(a.listing && asked_which == which) {
+                        let _ = (try std.sys.Fs.make_dir_all(shelf)).ok()
+                        hold(mut asked_child, start_list(program, list_words(which), "$shelf/models-$name.new"))
+                        a.listing = asked_child is .Some(_)
+                        asked_which = which
+                        a.refind_models()
+                    }
+                }
                 .StopAgent => { if a.agent.on { Native.agent_stop() } else { a.say("No agent is at work") } }
                 .Look => {
                     if fetching is .None {
@@ -649,6 +676,23 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                 }
             }
         }
+        // Whether a harness has told its models.
+        match move std.mem.replace(mut asked_child, .None) {
+            .None => {}
+            .Some(child) => {
+                if (try child.try_wait()) is .Ok(.None) { hold(mut asked_child, .Some(move child)) }
+                else {
+                    std.sys.IoChild.abort(move child)
+                    let file = "$shelf/models-${harnesses()[asked_which].1}"
+                    let text = std.sys.Fs.read_text("$file.new") ?? ""
+                    let new = read_models(asked_which, text)
+                    a.listing = false
+                    if new.len() > 0 { lists.push(asked_which); let _ = (try std.sys.Fs.write_atomic("$file.txt", text)).ok(); a.take_models(asked_which, new) } else { a.refind_models() }
+                    let _ = (try std.sys.Fs.remove("$file.new")).ok()
+                    r.invalidate(ui.app.MAIN)
+                }
+            }
+        }
         // Everything is saved before the setup may close us; an agent finishes first.
         if a.renew.phase is .Starting && !a.agent.on && !a.busy && a.out.len() == 0 {
             a.play_waiting(true)
@@ -694,7 +738,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     }
                 }
                 // The person's own keys, once a change to them is finished.
-                if !(a.path == a.keys_path && a.ed.mode is .Insert) {
+                if !(a.path == a.keys_path && a.vim && a.ed.mode is .Insert) {
                     let t = when_changed(a.keys_path)
                     if t != keyed { keyed = t; take_keys(mut a, true); r.invalidate(ui.app.MAIN) }
                 }
@@ -774,6 +818,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             r.invalidate(ui.app.MAIN)
         }
     }
+    match move asked_child { .Some(child) => std.sys.IoChild.abort(move child), .None => {} }
     match move fetching { .Some(child) => std.sys.IoChild.abort(move child), .None => {} }
     if live { let _ = (try std.sys.Fs.remove("$calls/open/${Native.pid()}.json")).ok() }
     if still { return 0 }
@@ -799,6 +844,13 @@ priv fn hold(mut slot: Option<std.sys.IoChild>, move next: Option<std.sys.IoChil
 priv fn start_fetch(url: str, to: str, most: u64, seconds: u64) -> Option<std.sys.IoChild> needs { std.sys.Env, std.sys.Process } {
     (try std.sys.spawn_io(fetch_command(url, to, most, seconds), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })).ok()
 }
+/// Asks a harness for its models, without a window; what it prints goes to a file.
+priv fn start_list(program: str, words: str, to: str) -> Option<std.sys.IoChild> needs { std.sys.Env, std.sys.Process } {
+    let c = std.sys.command("${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\cmd.exe")
+    c.raw_win_args = .Some("/d /s /c \"\"$program\" $words > \"${to.replace("/", "\\")}\" 2>nul\"")
+    c.timeout_ns = 60000000000
+    (try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })).ok()
+}
 /// Starts the setup, which goes on when we are gone, and opens the note again at the end.
 priv fn start_setup(setup: str, note: str) -> bool needs { std.sys.Process } {
     let c = std.sys.command(setup.replace("/", "\\"))
@@ -807,6 +859,28 @@ priv fn start_setup(setup: str, note: str) -> bool needs { std.sys.Process } {
         .Ok(child) => { match move std.sys.IoChild.detach(move child) { .Ok(_) => true, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child); false } } }
         .Err(_) => false
     }
+}
+
+/// Takes a picture of the window and makes the slider's glass of it. Without one the slider is plain.
+priv fn make_glass(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+    let (x, y, w) = a.volume_place()
+    let (tint, veil) = glass_tint(a.theme)
+    let old = a.vol.glass
+    let new = ui.ImageId.none()
+    let wide = a.w
+    let _ = r.with_window(ui.app.MAIN) { mut s =>
+        if !old.is_none() { s.release_image(old) }
+        let size = s.pixel_size()
+        let (pw, ph) = (size.w.to_u64(), size.h.to_u64())
+        let px: Vec<u8> = Vec.zeroed_u8(pw * ph * 4)
+        if pw > 0 && s.read_pixels(mut px) == pw * ph * 4 {
+            let k = pw.to_f32() / wide
+            let (gw, gh) = ((w * k).to_u64(), (VOLUME_H * k).to_u64())
+            let g = glass_pill(px, pw, ph, (x * k).to_i64(), (y * k).to_i64(), gw, gh, k, tint, veil)
+            if g.len() > 0 { new = s.upload_image(g, gw, gh) }
+        }
+    }
+    a.vol.glass = new
 }
 
 priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
@@ -821,6 +895,7 @@ priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if a.waiting.len() > 0 { sh.every("keys-${a.waits}", std.time.millis(a.keys.wait.to_i64()), .KeysOver) }
     if a.unsaved() { sh.every("save-${a.ed.rev}", std.time.millis(900), .Autosave) }
     if a.desk.fresh.len() > 0 { sh.every("reveal-${a.desk.fresh.len()}", std.time.millis(150), .Reveal) }
+    if a.listing { sh.every("models", std.time.millis(150), .Watch) }
     if a.agent.on { sh.every("agent", std.time.millis(500), .Pulse) }
     if a.path.len() > 0 { sh.every("watch", std.time.millis(1500), .Watch) }
     if a.renew.phase is .Looking | .Fetching | .Starting { sh.every("update", std.time.millis(250), .Watch) }

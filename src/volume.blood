@@ -1,0 +1,205 @@
+/// How loud the keys are: a pill of glass with a slider in it.
+namespace emaki
+
+/// The slider, while it is open. The glass is made of a picture of the window, so it shows once that is `ready`.
+pub struct Volume { pub on: bool = false, pub drag: bool = false, pub ready: bool = false, pub glass: ui.ImageId = ui.ImageId.none() }
+
+pub const VOLUME_H: f32 = 68.0
+priv const THUMB_W: f32 = 36.0
+priv const THUMB_H: f32 = 24.0
+
+/// The pill: x, y and width.
+pub fn App.volume_place(a: App) -> (f32, f32, f32) { let w = lo(400.0, a.w - 24.0); (std.f32.round((a.w - w) / 2.0), std.f32.round(lo(84.0, a.h * 0.1)), w) }
+/// Where the slider begins and ends within the pill.
+priv fn groove(w: f32) -> (f32, f32) { (66.0, w - 78.0) }
+/// What is heard, of 100.
+pub fn App.loudness(a: App) -> u64 { if a.sound == 0 { 0 } else { a.volume } }
+
+pub fn App.open_volume(mut a: App) {
+    a.play_waiting(true)
+    a.open = false
+    a.search = .None
+    a.hover = 0
+    a.vol.on = true
+    a.vol.drag = false
+    a.vol.ready = false
+}
+pub fn App.close_volume(mut a: App) { if a.vol.drag { a.out.push(.Settings) }; a.vol.on = false; a.vol.drag = false }
+
+/// Sets it, of 100. Making it louder brings the sound back when it was off.
+pub fn App.set_loudness(mut a: App, to: u64) {
+    let v = min(to, 100)
+    if a.sound == 0 { if v == 0 { return }; a.sound = a.sound_was }
+    a.volume = v
+}
+priv fn App.nudge_loudness(mut a: App, up: bool, by: u64) {
+    let v = a.loudness()
+    a.set_loudness(if up { v + by } else { less(v, by) })
+    a.out.push(.Settings)
+}
+
+/// A key while the slider is open; false when it is for somebody else.
+pub fn App.volume_key(mut a: App, k: Key) -> bool {
+    if k.ctrl && k.ch != 'm' && k.ch != 'c' && k.ch != '[' { a.close_volume(); return false }
+    let c = k.ch
+    if c == K_ESC || c == K_ENTER || c == 'q' || (k.ctrl && c != 'm') { a.close_volume() }
+    else if c == K_RIGHT || c == K_UP || c == 'l' || c == 'k' || c == '+' || c == '=' { a.nudge_loudness(true, 5) }
+    else if c == K_LEFT || c == K_DOWN || c == 'h' || c == 'j' || c == '-' { a.nudge_loudness(false, 5) }
+    else if c == K_HOME || c == '0' { a.set_loudness(0); a.out.push(.Settings) }
+    else if c == K_END { a.set_loudness(100); a.out.push(.Settings) }
+    else if c >= '1' && c <= '9' { a.set_loudness((c - '0').to_u64() * 10); a.out.push(.Settings) }
+    else if c == 'm' { a.toggle_sound(); a.toast_on = false; a.out.push(.Settings) }
+    true
+}
+/// Sound off, or back as it was.
+pub fn App.toggle_sound(mut a: App) { a.choose_sound(if a.loudness() > 0 { 0 } else { a.sound_was }) }
+
+pub fn App.volume_down(mut a: App, x: f32, y: f32) {
+    let (px, py, w) = a.volume_place()
+    if x < px || x > px + w || y < py || y > py + VOLUME_H { a.close_volume(); return }
+    // The speaker switches it off and on.
+    if x < px + groove(w).0 - 8.0 { a.toggle_sound(); a.toast_on = false; a.out.push(.Settings); return }
+    a.vol.drag = true
+    a.volume_drag(x)
+}
+/// The slider follows the pointer, and a key sounds at every few steps to hear how loud that is.
+pub fn App.volume_drag(mut a: App, x: f32) {
+    let (px, _, w) = a.volume_place()
+    let (from, to) = groove(w)
+    let t = ui.clamp01((x - px - from - THUMB_W / 2.0) / (to - from - THUMB_W))
+    let was = a.loudness()
+    a.set_loudness((t * 100.0 + 0.5).to_u64())
+    if a.loudness() / 5 != was / 5 { a.out.push(.Tap(.Letter(2))) }
+}
+pub fn App.volume_wheel(mut a: App, dy: f32) {
+    if dy == 0.0 { return }
+    a.nudge_loudness(dy < 0.0, 5)
+    a.out.push(.Tap(.Letter(2)))
+}
+
+/// Draws the slider over everything else.
+pub fn draw_volume(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let on = v.spring("volume", if a.vol.on && a.vol.ready { 1.0 } else { 0.0 }, motion.MORPH)
+    let level = v.spring("volume-at", a.loudness().to_f32() / 100.0, motion.SNAP)
+    let press = v.spring("volume-press", if a.vol.drag { 1.0 } else { 0.0 }, motion.SNAP)
+    // Nothing of it may be in the picture its glass is made of.
+    if on < 0.004 || (a.vol.on && !a.vol.ready) { return }
+    let light = c.bg.r > 0.5
+    let (x, y, w) = a.volume_place()
+    let round = VOLUME_H / 2.0
+    let look = ui.Style {
+        bg: .Some(ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.6 } else { 0.06 })), radius: round, clip_children: true
+        shadow_blur: 44.0, shadow_dy: 16.0, shadow_alpha: if light { 0.18 } else { 0.45 }
+        opacity: ui.clamp01(on * 1.5), group_opacity: true, scale: 0.90 + 0.10 * on, anchor_x: 0.5, anchor_y: 0.5
+    }
+    at(mut v, "volume", ui.Rect.new(x, y - 10.0 * (1.0 - on), w, VOLUME_H), look) { mut v =>
+        if !a.vol.glass.is_none() { v.image("glass", ui.Size { w, h: VOLUME_H }, a.vol.glass) }
+        // The light on its edge.
+        let rim = v.style(ui.Style {
+            bg: .Some(rgb(0xffffff).with_alpha(if light { 0.10 } else { 0.02 })), radius: round, glass: .Surface
+            border: .Some(rgb(0xffffff).with_alpha(if light { 0.95 } else { 0.42 }))
+            glass_rim: .Some(ui.GlassRim { width: 1.0, glow_spread: 9.0, glow: if light { 0.20 } else { 0.05 }, prism: 0.25, sheen: 0.8, corner: 0.7, wash: if light { 0.10 } else { 0.012 } })
+        })
+        v.rect("rim", ui.Box { w: .Fixed(w), h: .Fixed(VOLUME_H), style: rim })
+        v.stack("slider", ui.Box { w: .Fixed(w), h: .Fixed(VOLUME_H) }) { mut v =>
+            let now = a.loudness()
+            let icon = if now == 0 { "\u{E74F}" } else if now < 34 { "\u{E993}" } else if now < 67 { "\u{E994}" } else { "\u{E995}" }
+            ink(mut v, icon, 26.0, round - 14.0, 20.0, ICONS, if now == 0 { c.muted } else { c.text })
+            let (from, to) = groove(w)
+            let t = ui.clamp01(level)
+            let mid = from + THUMB_W / 2.0 + t * (to - from - THUMB_W)
+            let high = 8.0 + 2.0 * press
+            block(mut v, from, round - high / 2.0, to - from, high, c.text.with_alpha(0.16), high / 2.0)
+            if t > 0.002 { block(mut v, from, round - high / 2.0, mid - from, high, c.accent, high / 2.0) }
+            let said = "$now"
+            let f = ui.Font.sized(15.0, MONO)
+            ink(mut v, said, w - 28.0 - v.measure_text(said, f), round - 10.5, 15.0, MONO, c.text)
+            let (tw, th) = (THUMB_W * (1.0 + 0.14 * press), THUMB_H * (1.0 + 0.14 * press))
+            let knob = ui.Style { bg: .Some(rgb(0xffffff).with_alpha(1.0 - 0.18 * press)), radius: th / 2.0, shadow_blur: 9.0, shadow_dy: 2.0, shadow_alpha: 0.30 }
+            at(mut v, "thumb", ui.Rect.new(mid - tw / 2.0, round - th / 2.0, tw, th), knob) { mut v => v.spacer("s", .Fill, .Fill) }
+        }
+    }
+}
+
+/// Averages along rows (`step` 1) or columns, `r` to each side; three rounds of it are as good as a true blur.
+priv fn smear(mut px: Vec<f32>, lines: u64, len: u64, next_line: u64, step: u64, r: u64) {
+    let line: Vec<f32> = Vec.with_capacity(len)
+    for _ in 0..len { line.push(0.0) }
+    let n = (2 * r + 1).to_f32()
+    for l in 0..lines {
+        let base = l * next_line
+        for i in 0..len { line[i] = px[base + i * step] }
+        let sum: f32 = line[0] * r.to_f32()
+        for i in 0..r + 1 { sum += line[min(i, len - 1)] }
+        for i in 0..len {
+            px[base + i * step] = sum / n
+            sum += line[min(i + r + 1, len - 1)] - line[less(i, r)]
+        }
+    }
+}
+
+/// The nearest place there is among `n`.
+priv fn within(i: i64, n: u64) -> u64 { if i < 0 { 0 } else { min(i.to_u64(), n - 1) } }
+
+/// A point between pixels.
+priv fn between(px: Vec<f32>, w: u64, h: u64, x: f32, y: f32) -> f32 {
+    let (cx, cy) = (lo(hi(x, 0.0), (w - 1).to_f32()), lo(hi(y, 0.0), (h - 1).to_f32()))
+    let (i, j) = (min(cx.to_u64(), w - 1), min(cy.to_u64(), h - 1))
+    let (i2, j2) = (min(i + 1, w - 1), min(j + 1, h - 1))
+    let (u, t) = (cx - i.to_f32(), cy - j.to_f32())
+    let up = px[j * w + i] * (1.0 - u) + px[j * w + i2] * u
+    let down = px[j2 * w + i] * (1.0 - u) + px[j2 * w + i2] * u
+    up * (1.0 - t) + down * t
+}
+
+/// A pill of glass over a picture of the window (`bgra`, `pw` by `ph`), its top left at `x0`, `y0` and `w` by `h`, all in pixels,
+/// `k` of them to a point. In the middle it blurs what lies behind; towards its edge it is clearer, bends the picture inwards and
+/// parts its colours a little. `tint` with strength `veil` keeps what stands on it readable. Answers RGBA.
+pub fn glass_pill(bgra: Vec<u8>, pw: u64, ph: u64, x0: i64, y0: i64, w: u64, h: u64, k: f32, tint: (f32, f32, f32), veil: f32) -> Vec<u8> {
+    if pw == 0 || ph == 0 || w == 0 || h == 0 || bgra.len() < pw * ph * 4 { return [] }
+    // A little more than the pill, for what the blur draws in.
+    let m = (26.0 * k).to_u64()
+    let (gw, gh) = (w + m * 2, h + m * 2)
+    let soft: Vec<Vec<f32>> = []
+    let clear: Vec<Vec<f32>> = []
+    for ch in [2u64, 1, 0] {
+        let one: Vec<f32> = Vec.with_capacity(gw * gh)
+        for j in 0..gh {
+            let sy = within(y0 + j.to_i64() - m.to_i64(), ph)
+            for i in 0..gw {
+                let sx = within(x0 + i.to_i64() - m.to_i64(), pw)
+                one.push(bgra[(sy * pw + sx) * 4 + ch].to_f32())
+            }
+        }
+        let far = one.clone()
+        for _ in 0..2 { let r = max((0.9 * k).to_u64(), 1); smear(mut one, gh, gw, gw, 1, r); smear(mut one, gw, gh, 1, gw, r) }
+        for _ in 0..3 { let r = max((4.5 * k).to_u64(), 1); smear(mut far, gh, gw, gw, 1, r); smear(mut far, gw, gh, 1, gw, r) }
+        clear.push(one)
+        soft.push(far)
+    }
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let r = h.to_f32() / 2.0
+    let band = 20.0 * k
+    let tints: [f32; 3] = [tint.0, tint.1, tint.2]
+    for j in 0..h {
+        for i in 0..w {
+            let (x, y) = (i.to_f32() + 0.5, j.to_f32() + 0.5)
+            // From the line in the pill's middle straight to its edge.
+            let (dx, dy) = (x - lo(hi(x, r), hi(w.to_f32() - r, r)), y - r)
+            let d = hi(std.f32.sqrt(dx * dx + dy * dy), 0.001)
+            let e = ui.clamp01(1.0 - (r - d) / band)
+            let bend = e * e * e * 15.0 * k
+            let edge = e * e * 0.85
+            for ch in 0..3u64 {
+                // Red bends least and blue most.
+                let b = bend * (0.90 + 0.10 * ch.to_f32())
+                let (sx, sy) = (m.to_f32() + i.to_f32() - dx / d * b, m.to_f32() + j.to_f32() - dy / d * b)
+                let s = between(soft[ch], gw, gh, sx, sy) * (1.0 - edge) + between(clear[ch], gw, gh, sx, sy) * edge
+                let hold = veil * (1.0 - 0.45 * edge)
+                out.push((lo(hi(s * (1.0 - hold) + tints[ch] * 255.0 * hold, 0.0), 255.0) + 0.5).to_u64().to_u8())
+            }
+            out.push(255)
+        }
+    }
+    out
+}
