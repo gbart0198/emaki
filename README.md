@@ -157,7 +157,7 @@ blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
 sh build-mac.sh                 # on a Mac: dist/Emaki.app with the command inside; `install` or `release` after it
 sh release.sh                   # setup and zip in release/ (needs Inno Setup 6), signed when SIGN_CERT names a certificate
-git push origin v0.0.9          # a tag makes a release on GitHub; it says what is in notes/v0.0.9.md
+git push origin v0.0.10         # a tag makes a release on GitHub; it says what is in notes/v0.0.10.md
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
