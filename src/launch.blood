@@ -53,7 +53,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.StopAgent, "Stop the agent", "", "stop"),
         (.Accept, "Take the agent's blocks as mine", "", "accept"),
         (.KeepAnswer, "Put the answer on the board", "", "keep"),
-        (.Harness, "Choose who answers…", "", "harness"),
+        (.Harness, "Choose the agent's harness…", "", "harness"),
         (.Model, "Choose the agent's model…", "", "model"),
         (.Project, "Choose the project folder agents may change…", "", "project"),
         (.Dusk, "Theme: Dusk", "", "dusk"),
@@ -151,12 +151,15 @@ pub fn find_commands(query: str) -> Vec<Entry> {
         let n = std.num.parse_u64(q) ?? 1
         exact.push(Entry { cmd: .Line(n), title: "Go to line $n" })
     }
+    // Short forms count from their second letter on, those written out come first.
+    let begun: Vec<Entry> = []
     for c in commands() {
-        let short = false
-        for a in c.3.split(" ") { if a == q { short = true } }
-        let e = Entry { cmd: c.0, title: c.1.clone(), hint: c.2.clone() }
-        if short { exact.push(move e) } else { all.push(move e) }
+        let (short, begins) = (false, false)
+        for a in c.3.split(" ") { if a == q { short = true } else if q.len() > 1 && a.starts_with(q) { begins = true } }
+        let e = Entry { cmd: c.0, title: c.1.clone(), hint: c.2.clone(), hits: if begins && fit(c.1, q) is .Some(f) { f.1.clone() } else { [] } }
+        if short { exact.push(move e) } else if begins { begun.push(move e) } else { all.push(move e) }
     }
+    for e in move begun { exact.push(move e) }
     for e in ranked(move all, q) { exact.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }
     exact
 }
