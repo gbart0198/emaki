@@ -14,9 +14,9 @@ Package {
     ffi: Ffi {
         symbols: ["emaki_*"]
         windows: Link {
-            c_sources: ["native/emaki_win.c"]
+            c_sources: ["native/emaki_win.c", "native/emaki_words.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
-            libs: ["ole32", "shell32", "user32", "uuid", "comctl32", "comdlg32", "gdi32"]
+            libs: ["ole32", "shell32", "user32", "uuid", "comctl32", "comdlg32", "gdi32", "runtimeobject"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

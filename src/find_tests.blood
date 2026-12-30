@@ -1,0 +1,112 @@
+namespace emaki
+
+fn board() -> App {
+    let a = App.new()
+    play_keys(mut a, "# Garden<cr>the kettle is on<esc><c- >")
+    a.desk.x = 0.0; a.desk.y = 0.0; a.desk.zoom = 1.0
+    let far = a.desk.board.add(Block { id: 0, what: .Text, x: 4000.0, y: 0.0, w: 300.0, base: 300.0, text: "Another **Kettle** far away" })
+    a.add_picture("p.png", 400.0, 200.0, 0.0, 900.0)
+    let picture = a.desk.board.blocks[a.desk.board.blocks.len() - 1].id
+    a.take_words("p.png", "1000 1000 2000 500 Kettle\n3100 1000 1500 500 sale\n\n1000 2000 2000 500 ends\n3100 2000 1500 500 May\n\n")
+    let _ = a.desk.board.connect(far, picture, "boils over", "")
+    a.desk.picked = []
+    a
+}
+
+test "the board is searched: writing, pictures and labels" {
+    let a = board()
+    play_keys(mut a, "/kettle")
+    assert a.search is .Some(_)
+    assert a.desk.seek.found.len() == 3
+    // The nearest one comes first, and is chosen without the view moving.
+    assert a.desk.picked[0] == MAIN
+    assert a.desk.x == 0.0
+    assert a.seek_words() == "1 of 3"
+    play_keys(mut a, "<cr>")
+    assert a.search is .None
+    play_keys(mut a, "n")
+    assert a.desk.x > 3000.0
+    play_keys(mut a, "n")
+    assert a.desk.seek.found[a.desk.seek.at].boxes.len() == 1
+    let q = a.desk.seek.found[a.desk.seek.at].boxes[0]
+    assert (q.0 - 40.0).abs() < 0.1 && (q.1 - 20.0).abs() < 0.1 && (q.2 - 80.0).abs() < 0.1
+    // Round to the first again, and back.
+    play_keys(mut a, "n")
+    assert a.desk.picked[0] == MAIN
+    play_keys(mut a, "N")
+    assert a.desk.seek.at == 2
+    // Esc puts the marks away, and only then what is chosen.
+    play_keys(mut a, "<esc>")
+    assert !a.desk.seek.on && a.desk.picked.len() == 1
+    play_keys(mut a, "<esc>")
+    assert a.desk.picked.len() == 0
+    play_keys(mut a, "/boils<cr>")
+    assert a.desk.board.arrows[0].id == a.desk.picked[0]
+}
+
+test "small print is brought near, and only for as long as it is looked at" {
+    let a = board()
+    a.take_words("p.png", "1000 1000 2000 200 tiny\n")
+    a.desk.board.blocks[1].text = "tiny too"
+    play_keys(mut a, "/tiny<cr>")
+    for _ in 0..2 {
+        let picture = a.desk.seek.found[a.desk.seek.at].boxes.len() > 0
+        assert if picture { a.desk.zoom > 1.5 } else { a.desk.zoom == 1.0 }
+        play_keys(mut a, "n")
+    }
+}
+
+test "a search that is given up leaves the board as it was" {
+    let a = board()
+    a.desk.picked = [MAIN]
+    play_keys(mut a, "/another")
+    assert a.desk.x > 3000.0
+    play_keys(mut a, "<esc>")
+    assert a.desk.x == 0.0 && a.desk.zoom == 1.0
+    assert a.desk.picked.len() == 1 && a.desk.picked[0] == MAIN
+    play_keys(mut a, "/zzz<cr>")
+    assert !a.desk.seek.on && a.toast_on
+    // What is typed is never a tool or a command meanwhile.
+    play_keys(mut a, "/3x :")
+    assert (a.search ?? "") == "3x :"
+    assert a.desk.tool is .Pick && !a.open
+    // Writing ends it, and on the page / searches the note as before.
+    play_keys(mut a, "<esc>/kettle<cr><cr>")
+    assert a.desk.writing && !a.desk.seek.on
+    play_keys(mut a, "<esc><esc><c- >/kettle<cr>")
+    assert !a.desk.seek.on
+    assert a.ed.cur.line == 1 && a.ed.cur.col == 4
+}
+
+test "words that go on, in pieces and over lines" {
+    let w = read_seen("1000 1000 2000 500 Kettle\n3100 1000 1500 500 sale\n\n1000 2000 2000 500 ends\n\nnonsense\n")
+    assert w.len() == 3
+    let one = boxes_in(w, "le sa")
+    assert one.len() == 1 && one[0].len() == 1
+    assert boxes_in(w, "sale ends")[0].len() == 2
+    // Capitals ask for capitals, as on the page.
+    assert boxes_in(w, "kettle").len() == 1
+    assert boxes_in(w, "SALE").len() == 0
+    assert boxes_in(w, "e").len() == 4
+    assert boxes_in([], "a").len() == 0
+    // Signs of Markdown are not in the way.
+    let a = board()
+    let p = build_page("one **two**, `three` four", 400.0, 17.0, Meter {}).0
+    a.desk.pages.insert(MAIN, Drawn { text: "", w: MAIN_W, page: p })
+    assert a.finds("two, three four").len() == 1
+    for f in a.finds("**") { assert f.id != MAIN }
+    assert a.finds("  ").len() == 0
+}
+
+test "words of a picture that come in late are found too" {
+    let a = board()
+    a.add_picture("q.png", 100.0, 100.0, 300.0, 0.0)
+    a.desk.picked = []
+    play_keys(mut a, "/kettle<cr>n")
+    let was = a.desk.picked[0]
+    a.take_words("q.png", "0 0 9000 900 kettles\n")
+    assert a.desk.seek.found.len() == 4
+    assert a.desk.picked[0] == was && a.desk.seek.found[a.desk.seek.at].id == was
+    a.show("", "", .None)
+    assert !a.read.contains("q.png")
+}

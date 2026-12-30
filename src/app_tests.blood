@@ -149,10 +149,38 @@ test "typing sounds can be chosen and turned off" {
     assert a.voice() == 3
     play_keys(mut a, "<cr>")
     assert a.sound == 3
-    play_keys(mut a, "<c-m>")
+    play_keys(mut a, ":mute<cr>")
     assert a.sound == 0
-    play_keys(mut a, "<c-m>")
+    play_keys(mut a, ":mute<cr>")
     assert a.sound == 3
+}
+
+fn offered(a: App, c: Cmd) -> bool { for e in a.launch.found { if e.cmd == c { return true } }; false }
+
+test "the launcher starts with what is of use here" {
+    let a = App.new()
+    play_keys(mut a, "Words<esc>:")
+    assert a.launch.found.len() < 22
+    assert offered(a, .Preview) && !offered(a, .Tidy) && !offered(a, .StopAgent) && !offered(a, .UseTool(2))
+    // Everything is still found by typing, and all of it is one entry away, the last.
+    play_keys(mut a, "marker")
+    assert a.launch.found[0].cmd == .UseTool(2)
+    play_keys(mut a, "<esc>:<up><cr>")
+    assert a.open
+    assert a.launch.found.len() == find_commands("").len()
+    // On the board, what is for the board.
+    play_keys(mut a, "<esc><c- >:")
+    assert offered(a, .Tidy) && !offered(a, .Preview) && !offered(a, .Name)
+    play_keys(mut a, "<esc>j:")
+    assert offered(a, .Name)
+    a.agent.on = true
+    play_keys(mut a, "<esc>:")
+    assert offered(a, .StopAgent)
+    // Themes start at the one there is.
+    a.theme = .Paper
+    a.run(.Themes)
+    assert a.launch.found[a.launch.sel].cmd == .Paper
+    for i in 0..3 { assert a.launch.found[i].title.starts_with("Theme:") }
 }
 
 test "a block's past stays its own" {

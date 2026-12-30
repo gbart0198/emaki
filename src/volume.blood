@@ -40,9 +40,9 @@ priv fn App.nudge_loudness(mut a: App, up: bool, by: u64) {
 
 /// A key while the slider is open; false when it is for somebody else.
 pub fn App.volume_key(mut a: App, k: Key) -> bool {
-    if k.ctrl && k.ch != 'm' && k.ch != 'c' && k.ch != '[' { a.close_volume(); return false }
+    if k.ctrl && k.ch != 'c' && k.ch != '[' { a.close_volume(); return false }
     let c = k.ch
-    if c == K_ESC || c == K_ENTER || c == 'q' || (k.ctrl && c != 'm') { a.close_volume() }
+    if c == K_ESC || c == K_ENTER || c == 'q' || k.ctrl { a.close_volume() }
     else if c == K_RIGHT || c == K_UP || c == 'l' || c == 'k' || c == '+' || c == '=' { a.nudge_loudness(true, 5) }
     else if c == K_LEFT || c == K_DOWN || c == 'h' || c == 'j' || c == '-' { a.nudge_loudness(false, 5) }
     else if c == K_HOME || c == '0' { a.set_loudness(0); a.out.push(.Settings) }

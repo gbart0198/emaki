@@ -29,31 +29,38 @@ until then a note is called after the day and the time.
 | Ctrl E | the rendered page beside the text |
 | Ctrl N, Ctrl S, Ctrl Q | new, save, quit |
 | Ctrl Shift S | save as: a copy under another name or in another folder (`:w some name` too) |
-| Ctrl M | typing sound on or off; `:sounds` chooses one and plays it as you walk the list, `:volume` opens a slider |
 | Ctrl . | focus: only the paragraph you are in stays bright |
 | Ctrl Enter | tick a task |
-| Ctrl + and Ctrl −, F11 | text size, full screen |
+| Ctrl + and Ctrl −, F11 | larger, smaller: the text of the page, or the whole board; full screen |
+
+The commands start with those that are of use where you are. The others are found by typing, or with **Show all commands** at the end of the list:
+`:sounds` chooses a typing sound and plays it as you walk the list, `:volume` opens a slider, `:mute` turns it off and on, `:theme` shows the themes.
 
 **The board.** A note can have writing, pictures and drawings around it. Drop a picture anywhere, or paste one. Double-click to write.
 
 | Keys on the board | |
 |---|---|
-| `1`–`7` | pointer, writing, marker, highlighter, eraser, arrow, hand (also `v t m n e a p`); `c` next colour |
+| `1`–`7` | pointer, writing, marker, highlighter, eraser, arrow, hand, as on the bar; `c` next colour |
 | `h j k l`, arrows or `H J K L` | choose the next block, move the chosen ones |
 | Enter or double-click, Esc Esc | write in a block, leave it |
 | `r`, or Enter on an arrow | name a block, label an arrow |
 | `o` | write right under the chosen block, for a caption |
+| `/`, then `n` and `N` | search the board: writing, names, labels, and the words in pictures; next, last |
 | `x`, `u`, Ctrl R, Ctrl D, Ctrl A | delete, undo, redo, duplicate, choose all |
 | the hand, or drag with Space, the right or the middle button | move the board |
 | wheel, Shift wheel, arrow keys with nothing chosen | move it too |
-| Ctrl wheel, `0`, `z` | zoom, see everything, go to the chosen blocks |
-| Ctrl G | tidy the blocks into rows |
+| Ctrl wheel or Ctrl + and Ctrl −, `0`, `z` | zoom, see everything, go to the chosen blocks |
 
 Drag with the arrow tool from one block to another; the arrow holds on to both when they move. Let go on the bare board and
 it leads to a new block. `:scale` says what a step of the dots stands for, such as `1 m`, for boards that are plans.
 
+`:tidy` puts all blocks into even rows.
+
 Blocks you move or widen by hand snap to those around them: edges, middles, and the quarters of their sides, with a line that shows it.
 Hold Ctrl to move freely; `:snap` turns it off.
+
+The words in pictures are read by the text recognition of Windows, on your computer, in the languages Windows has it for. Print and screenshots work
+well, handwriting often does not. What was read is kept in `words.json` beside the pictures.
 
 Marker and highlighter stick to the picture or text they are drawn on. Blocks and pictures are kept in `Name.files` beside `Name.md`.
 
@@ -137,6 +144,7 @@ git push origin v0.0.7          # a tag makes a release on GitHub; it says what 
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
 | `src/saveas.blood` | names and places for notes |
+| `src/find.blood`, `native/emaki_words.c` | searching the board; reading the words in pictures |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |

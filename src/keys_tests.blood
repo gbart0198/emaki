@@ -142,6 +142,33 @@ test "all keys can be seen and searched" {
     assert a.desk.shown
 }
 
+test "one key for each tool, and the letters are free" {
+    let a = with("")
+    play_keys(mut a, "<esc><c- >")
+    for i in 0..TOOLS { play_keys(mut a, "${i + 1}"); assert a.tool_at() == i; let n: u64 = 0; for b in a.keys.binds(.Some('b')) { if b.cmd == Cmd.UseTool(i) { n += 1; assert b.keys == "${i + 1}" } }; assert n == 1 }
+    play_keys(mut a, "1vtmneap")
+    assert !a.desk.seek.on
+    assert a.desk.tool is .Pick
+    // Every key that is told of is told once in its mode.
+    let modes: Vec<u8> = ['b', 'n', 'i', 'v', 'o']
+    for m in modes {
+        let seen: Vec<str> = []
+        for b in a.keys.binds(.Some(m)) { for k in b.keys.split(", ") { assert !seen.contains(k); seen.push(k.clone()) } }
+    }
+}
+
+test "larger and smaller are for what is looked at" {
+    let a = with("")
+    play_keys(mut a, "Words<esc><c-+>")
+    assert a.zoom > 1.05
+    let (text, board) = (a.zoom, a.desk.zoom)
+    play_keys(mut a, "<c- >")
+    board = a.desk.zoom
+    play_keys(mut a, "<c-->")
+    assert a.desk.zoom < board
+    assert a.zoom == text
+}
+
 test "the name of the mode answers to the pointer" {
     let a = with("imap jj <Esc>")
     a.update(.Move { x: 30.0, y: a.h - 20.0 })
@@ -207,7 +234,7 @@ test "moving the board" {
     assert a.desk.x > x + 300.0
     assert a.desk.board.blocks[0].x == first
     assert a.desk.board.blocks.len() == 1
-    play_keys(mut a, "v0")
+    play_keys(mut a, "10")
     assert !a.cut_off()
     // So does the right button with any tool.
     play_keys(mut a, "3")
@@ -224,7 +251,7 @@ test "moving the board" {
     a.update(.Lift)
     assert !a.cut_off()
     // Arrow keys: the view with nothing chosen, the block when one is.
-    play_keys(mut a, "v<esc>")
+    play_keys(mut a, "1<esc>")
     let was = a.desk.y
     play_keys(mut a, "<down>")
     assert a.desk.y > was

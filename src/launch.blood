@@ -9,6 +9,9 @@ namespace emaki
     Nothing
     /// A tool of the board, in the order of its bar.
     UseTool(u64)
+    /// The whole list of commands, and the themes among them.
+    Everything
+    Themes
     /// Go to a line.
     Line(u64)
     /// What is typed becomes the name of the chosen block, the label of the arrow, or the scale.
@@ -33,9 +36,9 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.OpenNote, "Open note…", "Ctrl P", "e o open"),
         (.Board, "Board or page", "Ctrl Space", "b board"),
         (.Picture, "Add a picture…", "", "image picture"),
-        (.Tidy, "Tidy up the board", "Ctrl G", "tidy"),
+        (.Tidy, "Tidy up the board", "", "tidy"),
         (.Snap, "Snap blocks to each other", "", "snap"),
-        (.SeeAll, "See the whole board", "", "all"),
+        (.SeeAll, "See the whole board", "0", "all"),
         (.UseTool(0), "Board: pointer", "1", "pointer"),
         (.UseTool(1), "Board: writing", "2", "writing"),
         (.UseTool(2), "Board: marker", "3", "marker"),
@@ -47,7 +50,7 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Preview, "Show page beside the text", "Ctrl E", "pre preview"),
         (.Focus, "Focus on one paragraph", "Ctrl .", "focus"),
         (.Sounds, "Choose typing sound…", "", "sounds"),
-        (.Sound, "Typing sound on or off", "Ctrl M", "sound mute"),
+        (.Sound, "Typing sound on or off", "", "sound mute"),
         (.Volume, "Change key volume…", "", "volume vol"),
         (.Louder, "Typing sound louder", "", "louder"),
         (.Softer, "Typing sound softer", "", "softer"),
@@ -62,8 +65,8 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Dusk, "Theme: Dusk", "", "dusk"),
         (.Paper, "Theme: Paper", "", "paper light"),
         (.Night, "Theme: Night", "", "night dark"),
-        (.Bigger, "Larger text", "Ctrl +", "bigger"),
-        (.Smaller, "Smaller text", "Ctrl −", "smaller"),
+        (.Bigger, "Larger", "Ctrl +", "bigger"),
+        (.Smaller, "Smaller", "Ctrl −", "smaller"),
         (.Vim, "Vim keys on or off", "", "vim"),
         (.Keybinds, "Show keybinds…", "", "binds keybinds"),
         (.Keys, "Edit your own keybinds…", "", "map keys"),

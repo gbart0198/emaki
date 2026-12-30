@@ -14,8 +14,8 @@ wait 350
 say Step back: the page is a block on a board
 keys <c- >
 wait 800
-keys -
-keys -
+keys <c-->
+keys <c-->
 move 10 -40,300
 hold bridge.jpg
 say Drop in reference images
@@ -59,7 +59,7 @@ move 300 180,150
 down
 path 950 176,156 206,126 258,132 280,170 250,206 198,208 168,178 184,140 226,122 270,146 276,186 234,212 186,200 166,166 182,148
 up
-keys v
+keys 1
 move 300 640,520
 wait 700
 say Ask AI to connect the ideas

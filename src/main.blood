@@ -816,6 +816,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                 r.invalidate(ui.app.MAIN)
             }
         }
+        if !still && read_pictures(mut a) { r.invalidate(ui.app.MAIN) }
         // The page follows the text.
         let g = a.place()
         let want = (a.ed.rev, a.visit, (g.page_text_w * 8.0).to_u64() * 100 + (a.zoom * 10.0).to_u64())
@@ -906,6 +907,7 @@ priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if a.desk.fresh.len() > 0 { sh.every("reveal-${a.desk.fresh.len()}", std.time.millis(150), .Reveal) }
     if a.listing { sh.every("models", std.time.millis(150), .Watch) }
     if a.agent.on { sh.every("agent", std.time.millis(500), .Pulse) }
+    if a.reader.on { sh.every("words", std.time.millis(120), .Watch) }
     if a.path.len() > 0 { sh.every("watch", std.time.millis(1500), .Watch) }
     if a.renew.phase is .Looking | .Fetching | .Starting { sh.every("update", std.time.millis(250), .Watch) }
     else if a.renew.installed && a.updates { sh.every("look", std.time.millis(if a.renew.early { 20000 } else { 1800000 }), .Watch) }

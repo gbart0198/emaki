@@ -48,8 +48,8 @@ wait 700
 say step back, and the note is a block on a board
 keys <c- >
 wait 1500
-keys -
-keys -
+keys <c-->
+keys <c-->
 move 10 -40,300
 hold bridge.jpg
 say drop pictures in
@@ -73,7 +73,7 @@ hold
 keys <drop film/pictures/wave-0.jpg 265 505>
 wait 700
 say tidy up when it gets wild
-keys <c-g>
+keys :tidy<cr>
 wait 1700
 say write anywhere
 move 520 866,352
@@ -105,7 +105,7 @@ down
 path 520 980,165 1010,164 1050,165 1080,163
 up
 wait 350
-keys v
+keys 1
 move 500 1180,560
 wait 500
 say

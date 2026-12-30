@@ -112,6 +112,14 @@ test "without vim: finding, and the board" {
     assert a.ed.cur.col == 4
     play_keys(mut a, "<esc>X")
     assert a.ed.text() == "one Xtwo one two"
+    // On the board Ctrl F looks through all of it, and the way back to Vim is in the short list.
+    play_keys(mut a, "<c- >")
+    tap_key(mut a, 'f', true, false)
+    play_keys(mut a, "one")
+    assert a.desk.seek.on && a.desk.seek.found.len() > 0
+    play_keys(mut a, "<esc><c-k>")
+    assert a.launch.found.filter { e => e.cmd == .Vim }.len() == 1
+    play_keys(mut a, "<esc><c- >")
     // The board keeps its keys; one Esc leaves a block, and the page is there to write on again.
     play_keys(mut a, "<c- >")
     assert a.desk.shown
