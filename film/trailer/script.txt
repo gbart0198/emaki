@@ -1,0 +1,79 @@
+wait 2300
+pace 60
+type # Level 3: Castle bridge¶The guard sees the whole bridge.
+wait 500
+keys <esc>
+keys :
+wait 520
+type night
+wait 420
+keys <cr>
+wait 1000
+keys <c- >
+wait 900
+keys <up>
+keys <up>
+wait 800
+move 10 640,-60
+hold level-map.png
+move 700 640,150
+hold
+keys <drop film/trailer/level-map.png 640 150>
+wait 700
+keys 3
+move 420 676,82
+down
+path 680 676,82 646,90 637,120 644,154 672,168 700,156 708,124 700,90 669,80
+up
+wait 450
+keys v
+move 420 590,215
+wait 180
+down
+move 1800 200,280
+up
+wait 800
+move 10 1340,160
+hold under-bridge.png
+move 650 1030,215
+hold
+keys <drop film/trailer/under-bridge.png 1030 215>
+wait 900
+keys 6
+move 420 440,215
+down
+move 620 840,215
+up
+wait 250
+keys v
+move 300 640,760
+wait 600
+keys <c- >
+wait 750
+keys o
+type So you swim under it.
+wait 550
+keys <esc>
+keys <c- >
+wait 900
+keys 0
+wait 900
+move 500 1030,230
+down
+up
+wait 350
+keys <c-j>
+wait 350
+pace 46
+type What does swimming need? Add 3 short to-dos under it.
+wait 700
+keys <cr>
+wait 500
+await
+wait 60
+keys <esc>
+move 300 640,780
+keys 0
+wait 5200
+title Emaki
+wait 3000

@@ -1,0 +1,136 @@
+<!doctype html><meta charset="utf-8"><title>Untitled notes</title>
+<!-- A notes app nobody makes, for the first half of the trailer. at(t) sets the picture for a moment in seconds; other.mjs films it.
+     Opened by hand it plays by itself. Its look is our own: no name, mark or icon of a real program. -->
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1280px;height:720px;overflow:hidden;background:#dfe3e8;font:13px "Segoe UI",sans-serif;color:#2c3440}
+#cam{position:absolute;inset:0;transform-origin:0 0}
+#app{position:absolute;width:1280px;height:720px;background:#fff}
+#bar{height:32px;background:#5b7085;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px}
+#undo{position:absolute;left:14px;top:4px;width:28px;height:24px;border-radius:4px}
+#win{position:absolute;right:16px;top:5px;letter-spacing:16px}
+#tabs{height:30px;background:#eef1f4;position:relative}
+.tab{position:absolute;top:0;height:30px;line-height:30px;width:64px;text-align:center;color:#566374}
+.tab.on{color:#24476a;font-weight:600;box-shadow:inset 0 -3px #5b7085}
+#rib{height:66px;background:#f7f8fa;border-bottom:1px solid #d5dae0;position:relative}
+.set{position:absolute;inset:0;display:none}.set.on{display:block}
+.b{position:absolute;top:8px;height:50px;width:56px;border-radius:5px;text-align:center;font-size:10.5px;color:#566374;padding-top:32px}
+.b.on{background:#d3dde7}
+.b svg{position:absolute;left:18px;top:7px}
+.sep{position:absolute;top:10px;height:46px;width:1px;background:#d9dee4}
+#side{position:absolute;left:0;top:128px;bottom:0;width:190px;background:#f1f3f6;border-right:1px solid #d9dee4;padding-top:10px}
+.pg{height:32px;line-height:32px;padding-left:18px;color:#566374}.pg.on{background:#d9e1e9;color:#2c3440;font-weight:600}
+#title{position:absolute;left:226px;top:140px;font-size:21px;font-weight:300;border-bottom:1px solid #cfd5dc;padding-bottom:3px;width:250px}
+.box{position:absolute;border:1px solid transparent;min-width:70px;padding:12px 10px 6px;font-size:16px;white-space:pre}
+.box.on{border-color:#b4bec9;background:#ffffffe0}.box.on:before{content:"\2022\2022\2022\2022";letter-spacing:3px;font-size:7px;line-height:9px;position:absolute;left:-1px;right:-1px;top:-1px;height:9px;background:#ccd4dc;color:#6f7d8c;text-align:center}
+.caret{display:inline-block;width:1px;height:18px;background:#111;vertical-align:-4px}
+#pic{position:absolute;width:440px;height:286px;image-rendering:pixelated}#pic.on{outline:1.5px dashed #7b8ea2;outline-offset:2px}
+#ink,#cur{position:absolute;left:0;top:0;pointer-events:none}
+</style>
+<div id="cam"><div id="app">
+<div id="bar"><svg id="undo" viewBox="0 0 28 24"><path d="M9 6 5 10l4 4M5.500 10H17a4.500 4.500 0 0 1 0 9h-4" fill="none" stroke="#fff" stroke-width="1.700"/></svg>Untitled notes<span id="win">&#8211;&#9633;&#215;</span></div>
+<div id="tabs"></div><div id="rib"></div>
+<div id="side"><div class="pg">Level 1: Forest</div><div class="pg">Level 2: Village</div><div class="pg on">Level 3: Castle bridge</div><div class="pg">To do</div></div>
+<div id="title">Level 3: Castle bridge</div>
+<img id="pic" src="level-map.png"><div id="boxes"></div>
+<svg id="ink" width="1280" height="720"></svg>
+</div><svg id="cur" width="24" height="28"></svg></div>
+<script>
+const $ = s => document.querySelector(s)
+// Places on the screen.
+const TAB = { Home: 226, Insert: 290, Draw: 354, View: 418 }, tabAt = n => [TAB[n] + 32, 47], TYPE = [254, 95], PEN = [326, 95], UNDO = [28, 16]
+const PIC = [820, 330], MOVED = [430, 395], END = [394, 192]
+$('#tabs').innerHTML = Object.entries(TAB).map(([n, x]) => `<div class="tab" id="t${n}" style="left:${x}px">${n}</div>`).join('')
+const icon = d => `<svg width="20" height="20" fill="none" stroke="#4d5d6e" stroke-width="1.600">${d}</svg>`
+const b = (id, x, name, d) => `<div class="b" id="${id}" style="left:${x}px">${icon(d)}${name}</div>`
+$('#rib').innerHTML = `<div class="set" id="sHome">${b('', 226, 'Paste', '<rect x="4" y="3" width="12" height="15"/><path d="M7 3h6v3H7z"/>')}<i class="sep" style="left:290px"></i>${b('', 298, 'Bold', '<path d="M6 3h5a3.500 3.500 0 0 1 0 7H6zM6 10h6a3.500 3.500 0 0 1 0 7H6z"/>')}${b('', 356, 'List', '<path d="M3 5h1M3 10h1M3 15h1M7 5h10M7 10h10M7 15h10"/>')}${b('', 414, 'Style', '<path d="M4 17 10 3l6 14M6 12h8"/>')}</div>
+<div class="set" id="sDraw">${b('type', 226, 'Type', '<path d="M4 4h12M10 4v13"/>')}<i class="sep" style="left:290px"></i>${b('pen', 298, 'Pen', '<path d="M4 16 5 12 14 3l3 3-9 9z" stroke="#d23c3c"/>')}${b('', 356, 'Marker', '<path d="M5 12 13 4l3 3-8 8zM3 17h7" stroke="#d0a52a"/>')}${b('', 414, 'Eraser', '<path d="m4 12 7-7 5 5-7 7H7z"/>')}${b('', 472, 'Shapes', '<rect x="3" y="3" width="8" height="8"/><circle cx="13" cy="13" r="4.500"/>')}</div>`
+const ring = [[856, 262], [826, 270], [817, 300], [824, 334], [852, 348], [880, 336], [888, 304], [880, 270], [849, 260]]
+
+// The first part, played through: [from, what, ...]. Every click and key is also a sound, see cues().
+const acts = [], sounds = []
+const snd = (t, kind, g = 1) => sounds.push([t, kind, g])
+let end = [640, 470]
+const go = (t, d, p) => { acts.push([t, d, 'go', end, p]); end = p }
+const click = (t, f, hit = 0) => { acts.push([t, 0, 'do', f, hit]); snd(t, 'click', 1 + hit * 0.10) }
+const type = (t, i, words, gap) => [...words].forEach((c, k) => { const at = t + k * gap + (Math.sin(k * 7.3) + 1) * gap * 0.22; acts.push([at, 0, 'do', s => { s.boxes[i].text += c }, 0]); snd(at, c === ' ' ? 'space' : 'key') })
+type(0.9, 0, 'The guard sees the wh', 0.1)
+go(3.05, 0.55, tabAt('Draw')); click(3.7, s => { s.tab = 'Draw'; s.boxes[0].on = false })
+go(3.9, 0.35, PEN); click(4.35, s => { s.tool = 'pen' })
+go(4.5, 0.55, ring[0]); acts.push([5.15, 0.75, 'ink', ring]); end = ring.at(-1); snd(5.15, 'pen')
+go(6.2, 0.6, END); click(7.0, s => s.dots.push([394, 192]))
+go(7.35, 0.2, [399, 197]); click(7.7, s => s.dots.push([399, 197]), 1)
+go(8.35, 0.45, UNDO); click(8.95, s => s.dots.pop()); click(9.15, s => s.dots.pop())
+go(9.3, 0.45, TYPE); click(9.85, s => { s.tool = 'type' })
+go(10.0, 0.5, [1052, 330]); click(10.6, s => s.boxes.push({ x: 930, y: 312, text: '', on: true }), 3)
+type(10.95, 1, 'so you', 0.11)
+go(11.85, 0.4, [780, 380])
+const drag = (t, d, hit) => { click(t, s => { s.held = true; s.boxes.forEach(b => b.on = false) }); acts.push([t + 0.08, d, 'drag', PIC, MOVED]); acts.push([t + 0.08, d, 'go', [780, 380], [390, 445]]); end = [390, 445]; acts.push([t + d + 0.12, 0, 'do', s => { s.held = false }, hit]); snd(t + d + 0.12, 'click', 1 + hit * 0.1) }
+drag(12.4, 0.9, 5)
+go(14.3, 0.35, UNDO); click(14.75, s => { s.pic = [...PIC] }, 3)
+go(14.95, 0.35, [780, 380]); drag(15.4, 0.5, 7)
+acts.sort((a, b) => a[0] - b[0])
+
+// Then it is cut, shorter and shorter: a moment before and after one click that goes wrong.
+const T0 = 16.75, STOP = 22.6
+const kinds = [
+  { at: UNDO, f: s => { s.pic = [...PIC] }, pre: s => { s.pic = [...MOVED] } },
+  { at: [390, 445], pre: s => { s.pic = [560, 360]; s.held = true }, f: s => { s.pic = [...MOVED]; s.held = false } },
+  { at: [560, 250], pre: s => {}, f: s => s.boxes.push({ x: 548, y: 232, text: '', on: true }) },
+  { at: [900, 430], pre: s => { s.tool = 'pen' }, f: s => s.dots.push([900, 430]) },
+  { at: TYPE, pre: s => { s.tool = 'pen' }, f: s => { s.tool = 'type' } },
+  { at: [700, 330], pre: s => { s.pic = [780, 345]; s.held = true }, f: s => { s.pic = [560, 420]; s.held = false } },
+  { at: [470, 240], pre: s => {}, f: s => s.boxes.push({ x: 440, y: 214, text: 'so', on: true }) },
+]
+const cuts = []
+for (let t = T0, i = 0; t < STOP - 0.05; i++) { const d = Math.max(0.15, 0.62 * Math.pow(0.915, i)); cuts.push([t, Math.min(d, STOP - t), i]); snd(t + d * 0.4, 'click', 1.5); snd(t + d * 0.4, 'thud', 0.45 + 0.55 * (t - T0) / (STOP - T0)); t += d }
+
+const fresh = () => ({ tab: 'Home', tool: 'type', pic: [...PIC], held: false, ink: [], dots: [], boxes: [{ x: 226, y: 172, text: '', on: true }], at: [640, 470] })
+const ease = u => u * u * (3 - 2 * u), mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u)
+const round = (p, u) => { const n = p.length - 1, f = u * n, k = Math.min(n - 1, Math.floor(f)), s = f - k, q = i => p[Math.max(0, Math.min(n, i))]; return [0, 1].map(j => { const [a, b, c, d] = [q(k - 1)[j], q(k)[j], q(k + 1)[j], q(k + 2)[j]]; return .5 * (2 * b + (c - a) * s + (2 * a - 5 * b + 4 * c - d) * s * s + (3 * b - a - 3 * c + d) * s ** 3) }) }
+function state(t) {
+  const s = fresh(); let hit = [-9, 0]
+  const upto = Math.min(t, T0)
+  for (const [from, d, what, x, y] of acts) {
+    if (from > upto) break
+    const u = d ? Math.min(1, (upto - from) / d) : 1
+    if (what === 'go') s.at = mix(x, y, ease(u))
+    else if (what === 'drag') s.pic = mix(x, y, ease(u))
+    else if (what === 'ink') { s.ink = []; for (let i = 0; i <= 60 * u; i++) s.ink.push(round(x, i / 60)); s.at = round(x, u) }
+    else { x(s); if (y) hit = [from, y] }
+  }
+  let cam = [640, 360, 1]
+  if (t < T0) { const u = ease(Math.max(0, Math.min(1, (t - 7) / 9.5))); cam = [640, 360 - 20 * u, 1 + 0.24 * u] }
+  else {
+    let c = cuts[0]
+    for (const q of cuts) if (q[0] <= t) { c = q; const k = kinds[q[2] % kinds.length]; if (q !== cuts[0]) { /* the mess of the cuts before stays */ } }
+    s.tab = 'Draw'; s.tool = 'type'; s.pic = [...MOVED]
+    for (let i = 0; i < c[2]; i++) { const k = kinds[i % kinds.length], j = i * 37; if (k.at !== UNDO && i % 7 === 2) s.boxes.push({ x: 540 + j % 190, y: 220 + (j * 3) % 230, text: ['so', 'so you', 's'][i % 3], on: false }); if (i % 7 === 3) s.dots.push([900 + j % 90, 400 + j % 70]); if (i % 7 === 6) s.boxes.push({ x: 430 + j % 80, y: 206 + j % 60, text: 'so y', on: false }) }
+    const k = kinds[c[2] % kinds.length], u = (t - c[0]) / c[1]
+    k.pre(s); s.at = [k.at[0] + 34 * Math.max(0, 1 - u / 0.4), k.at[1] + 16 * Math.max(0, 1 - u / 0.4)]
+    if (u >= 0.4) { k.f(s); hit = [c[0] + c[1] * 0.4, 8 + 9 * (t - T0) / (STOP - T0)] }
+    const z = 1.45 + 1.5 * (t - T0) / (STOP - T0)
+    cam = [k.at[0], k.at[1], z]
+  }
+  // The hand on the mouse: a knock that dies away in a third of a second.
+  const e = t - hit[0], a = hit[1] * Math.exp(-e * 13)
+  return { s, cam, shake: [a * Math.sin(e * 95 + hit[0] * 9), a * Math.cos(e * 117 + hit[0] * 5)] }
+}
+function at(t) {
+  const { s, cam: [cx, cy, z], shake } = state(t)
+  for (const n in TAB) $('#t' + n).classList.toggle('on', n === s.tab)
+  $('#sHome').classList.toggle('on', s.tab === 'Home'); $('#sDraw').classList.toggle('on', s.tab === 'Draw')
+  $('#type').classList.toggle('on', s.tool === 'type'); $('#pen').classList.toggle('on', s.tool === 'pen')
+  $('#pic').style.left = s.pic[0] - 220 + 'px'; $('#pic').style.top = s.pic[1] - 143 + 'px'; $('#pic').classList.toggle('on', s.held)
+  $('#boxes').innerHTML = s.boxes.map(b => `<div class="box${b.on ? ' on' : ''}" style="left:${b.x}px;top:${b.y}px">${b.text}${b.on && (t % 1 < 0.6 || b.text.length) ? '<i class="caret"></i>' : '&#8203;'}</div>`).join('')
+  $('#ink').innerHTML = (s.ink.length ? `<polyline points="${s.ink.map(p => p.join()).join(' ')}" fill="none" stroke="#d92f2f" stroke-width="4.600" stroke-linecap="round" stroke-linejoin="round"/>` : '') + s.dots.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.400" fill="#d92f2f"/>`).join('')
+  $('#cur').innerHTML = s.tool === 'pen' && s.at[1] > 128 ? '<circle cx="4" cy="4" r="3" fill="#d92f2f" stroke="#fff"/>' : '<path d="M1 1v17l4.200-3.800 3 6.400 2.800-1.300-2.900-6.200 5.300-.3z" fill="#15171b" stroke="#fff" stroke-width="1.200"/>'
+  $('#cur').style.transform = `translate(${s.at[0] - (s.tool === 'pen' && s.at[1] > 128 ? 4 : 1)}px,${s.at[1] - (s.tool === 'pen' && s.at[1] > 128 ? 4 : 1)}px)`
+  // Never past the edge of the window, except by the shake.
+  const m = Math.min(18, (z - 1) * 360), x = Math.min(-m, Math.max(1280 - 1280 * z + m, 640 - cx * z)), y = Math.min(-m, Math.max(720 - 720 * z + m, 360 - cy * z))
+  $('#cam').style.transform = `translate(${x + shake[0]}px,${y + shake[1]}px) scale(${z})`
+}
+const cues = () => ({ stop: STOP, from: T0, sounds: sounds.sort((a, b) => a[0] - b[0]) })
+at(0)
+if (!location.hash) { const t0 = performance.now(); (function f() { at(((performance.now() - t0) / 1000) % STOP); requestAnimationFrame(f) })() }
+</script>

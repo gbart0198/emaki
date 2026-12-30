@@ -1,8 +1,8 @@
 # Emaki
 
-[![A level written in Emaki in under a minute: dialogue, reference pictures, arrows, and an agent that draws the map](film/launch.webp)](film/launch.mp4)
+[![Planning a level in Emaki: a note, a map with the guard circled, a way under the bridge, and an agent that adds what is left to build](film/trailer.webp)](film/trailer.mp4)
 
-**[Watch it with sound](film/launch.mp4)** (53 seconds): one level, from its first line of dialogue to a map.
+**[Watch the trailer with sound](film/trailer.mp4)** (69 seconds): how do you get past a guard who sees the whole bridge?
 
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
@@ -149,7 +149,7 @@ git push origin v0.0.8          # a tag makes a release on GitHub; it says what 
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |
 | `src/sound.blood`, `native/emaki_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |
-| `src/film.blood`, `film/` | the teaser, played from `film/teaser.txt` |
+| `src/film.blood`, `film/` | the teaser, played from `film/teaser.txt`; the trailer is made in `film/trailer/` |
 | `src/main.blood`, `src/files.blood` | window, files, clipboard |
 
 The keyboard recordings are from [kbsim](https://github.com/tplai/kbsim) by Thomas Lai (MIT, `sounds/LICENSE-kbsim.txt`), softened a little.

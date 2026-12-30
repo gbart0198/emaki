@@ -1,0 +1,19 @@
+wait 1500
+keys 0
+wait 900
+move 300 1040,240
+down
+up
+move 300 640,780
+wait 2200
+keys 4
+move 750 642,564
+down
+path 1050 642,564 700,562 760,564 815,562
+up
+wait 120
+keys v
+move 500 700,780
+wait 1500
+title Emaki
+wait 3000
