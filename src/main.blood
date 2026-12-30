@@ -125,8 +125,9 @@ priv fn bring(mut a: App, files: str, at: Option<(f32, f32)>, dir: str, mut disk
         }
         let (w, h) = (0u32, 0u32)
         if Native.image_open(path, 2048, mut w, mut h) == 0 { a.toast = "That is not a picture I can open"; a.toast_on = true; continue }
-        let dot: u64 = 0
-        for i in 0..path.len() { if path.byte(i) == '.' { dot = i } }
+        // Its ending, if its name has one.
+        let dot = path.len()
+        for i in 0..path.len() { if path.byte(i) == '.' { dot = i } else if path.byte(i) == '/' || path.byte(i) == '\\' { dot = path.len() } }
         let n: u64 = 1
         let name = "picture-1${path[dot..path.len()]}"
         while std.sys.Fs.exists("$to/$name") ?? false { n += 1; name = "picture-$n${path[dot..path.len()]}" }
@@ -234,12 +235,14 @@ priv fn answer(mut a: App, move call: Call, dir: str, mut disk: Disk) -> Answer 
 
 /// Scripts need the shell of Windows around them, programs do not. Both are named in full, so that nothing in the folder they
 /// work in can take their place.
-priv fn start_of(program: str) -> str { if program.ends_with(".exe") { "\"$program\"" } else { "cmd.exe /d /s /c \"\"$program\"" } }
-priv fn end_of(program: str) -> str { if program.ends_with(".exe") { "" } else { "\"" } }
+/// Between quotes, as the shell of this computer takes it.
+priv fn as_word(s: str) -> str { if on_mac() { shell_word(s) } else { "\"$s\"" } }
+priv fn start_of(program: str) -> str { if on_mac() { shell_word(program) } else if program.ends_with(".exe") { "\"$program\"" } else { "cmd.exe /d /s /c \"\"$program\"" } }
+priv fn end_of(program: str) -> str { if on_mac() || program.ends_with(".exe") { "" } else { "\"" } }
 priv fn program_of(name: str) -> str needs { Native } {
     let b: Vec<u8> = Vec.zeroed_u8(4096)
     let n = Native.which(name, mut b)
-    std_text(b[0..n]).replace("/", "\\")
+    native_path(std_text(b[0..n]))
 }
 
 /// How each harness is started for one question: it may use the emaki command and read, and with a project folder change files there.
@@ -247,7 +250,7 @@ priv fn harness_line(which: u64, program: str, model: str, folder: str, here: st
     // Only what a model's name is made of reaches the command line.
     let m = model_name(model)
     if which == 0 {
-        let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"$folder*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project.len() > 0 { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
+        let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"${if on_mac() { folder.replace("\\", "\\\\").replace("\"", "\\\"") } else { folder.clone() }}*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project.len() > 0 { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
         Native.env("OPENCODE_CONFIG_CONTENT", "{\"permissions\":[$rules]}")
         return "${start_of(program)} run --standalone${if m.len() > 0 { " -m $m" } else { "" }}${end_of(program)}"
     }
@@ -255,19 +258,19 @@ priv fn harness_line(which: u64, program: str, model: str, folder: str, here: st
         // Its rules cannot tell commands apart in PowerShell, so it gets its sandbox: there commands reach only these folders
         // and no network, whatever the person's own setting is.
         let allow = "\\\"read_file(*)\\\"${if project.len() > 0 { ",\\\"write_file(*)\\\"" } else { "" }}"
-        return "\"$program\"${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p \"Read the file $question and do what it asks.\""
+        return "${as_word(program)}${if m.len() > 0 { " --model $m" } else { "" }} --add-dir ${as_word(folder)} --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p ${as_word("Read the file $question and do what it asks.")}"
     }
-    if which == 2 { return "${start_of(program)} -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e \"$here/agents/pi-emaki.ts\" --tools read,grep,find,ls,emaki${if project.len() > 0 { ",edit,write" } else { "" }}${end_of(program)}" }
+    if which == 2 { return "${start_of(program)} -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e ${as_word("$here/agents/pi-emaki.ts")} --tools read,grep,find,ls,emaki${if project.len() > 0 { ",edit,write" } else { "" }}${end_of(program)}" }
     if which == CODEX {
         // Its sandbox writes only to the folder it works in, these two and temporary files, and has no network. What works outside
         // of it is left out: the person's own tools, and the apps of their account, such as their mail.
         let own = std.sys.Env.var("CODEX_HOME") ?? ""
-        let config = std.sys.Fs.read_text("${if own.len() > 0 { own } else { "${std.sys.Env.var("USERPROFILE") ?? ""}/.codex" }}/config.toml") ?? ""
+        let config = std.sys.Fs.read_text("${if own.len() > 0 { own } else { "${std.sys.Env.var(if on_mac() { "HOME" } else { "USERPROFILE" }) ?? ""}/.codex" }}/config.toml") ?? ""
         let off = ""
         for f in ["apps", "plugins", "remote_plugin", "hooks", "browser_use", "computer_use", "image_generation", "goals", "multi_agent", "tool_suggest"] { off = "$off --disable $f" }
-        return "${start_of(program)} exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --color never --sandbox workspace-write -c approval_policy=never -c web_search=disabled$off ${codex_words(config, m)} --add-dir \"$folder\" --add-dir \"$calls\"${end_of(program)}"
+        return "${start_of(program)} exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --color never --sandbox workspace-write -c approval_policy=never -c web_search=disabled$off ${codex_words(config, m, !on_mac())} --add-dir ${as_word(folder)} --add-dir ${as_word(calls)}${end_of(program)}"
     }
-    "\"$program\" -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project.len() > 0 { " Edit Write --permission-mode acceptEdits" } else { "" }}"
+    "${as_word(program)} -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir ${as_word(folder)} --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project.len() > 0 { " Edit Write --permission-mode acceptEdits" } else { "" }}"
 }
 
 /// Without the colours and cursor movements meant for terminals.
@@ -282,9 +285,15 @@ priv fn plain(s: str) -> str {
     out.trim().clone()
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } { provide { Native, ui.WindowHost } { run(std.os.args()) } }
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } { 
+    if std.os.target() is .Windows { provide { Windows, OnWindows, ui.WindowHost } { run(std.os.args()) } }
+    else { provide { Mac, OnMac(), ui.WindowHost } { run(std.os.args()) } }
+}
 
 pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    // --words PICTURE FILE: only reads the words in a picture.
+    if args.len() == 3 && args[0] == "--words" { return Native.words_now(args[1], args[2]) }
+    Native.begin()
     let here = here_dir()
     // --shots FILE FOLDER: plays keys and takes pictures, without a window, for checking how it looks.
     // --film FILE FOLDER does the same in real time, and writes a film and the times of its keys.
@@ -351,6 +360,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     let drawn: (u64, u64, u64) = (std.u64.MAX, 0, 0)
     let clip = ""
     let was_focused = false
+    let writing_at = ui.ImeCursor.inactive()
     let start = std.sys.Clock.now()
     let beats = if filmed { read_film(std.sys.Fs.read_text(args[1]) ?? "") } else { [] }
     let beat: u64 = 0
@@ -381,6 +391,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
         if !saved.contains("\"agent\":\"") || saved.contains("\"agent\":\"\"") { for i in 0..a.harness_there.len() { if a.harness_there[i] { a.harness = i; break } } }
         let _ = (try std.sys.Fs.make_dir_all("$calls/open")).ok()
         let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
+        a.ear = Native.listen(calls)
     }
     // Updates. A copy the installer put there has its uninstaller beside it.
     a.renew.installed = !trial && (std.sys.Fs.exists("$here/unins000.exe") ?? false)
@@ -416,7 +427,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             if film_start == 0 {
                 // Everything is loaded once before the camera runs.
                 if (std.sys.Clock.now() - start) / 1000000 > 900 {
-                    let _ = Native.film_open("ffmpeg -v error -y -f rawvideo -pix_fmt bgra -s 2560x1440 -r 60 -i - -c:v h264_nvenc -preset p4 -rc constqp -qp 14 -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -pix_fmt yuv420p \"$dir/film.mkv\"")
+                    let _ = Native.film_open("ffmpeg -v error -y -f rawvideo -pix_fmt bgra -s 2560x1440 -r 60 -i - ${if on_mac() { "-c:v libx264 -preset veryfast -crf 14" } else { "-c:v h264_nvenc -preset p4 -rc constqp -qp 14" }} -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -pix_fmt yuv420p ${as_word("$dir/film.mkv")}")
                     film_start = std.sys.Clock.now()
                 }
             } else {
@@ -537,7 +548,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                     match paint(tour_picture(), file) { .Ok(_) => bring(mut a, file, .None, dir, mut disk), .Err(e) => a.say(e) }
                     let _ = (try std.sys.Fs.remove(file)).ok()
                 }
-                .Folder => Native.open((if a.path.len() > 0 { folder_of(a.path) } else { dir }).replace("/", "\\"))
+                .Folder => Native.open(native_path(if a.path.len() > 0 { folder_of(a.path) } else { dir }))
                 .Told => { if !a.unsaved() { a.say_saved() } }
                 .Name { path } => name_note(mut a, path, dir, mut disk)
                 .PickSaveDir => {
@@ -651,10 +662,21 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             a.today = if (try std.time.local(std.sys.Clock.wall())).ok() is .Some(d) { std.time.format_civil(d, DAY).replace("  ", " ") } else { "" }
         }
         was_focused = a.focused
+        // Accents and other scripts are put together by the system, where letters are written.
+        if on_mac() && !trial {
+            let p = a.typing_spot()
+            let spot = if a.takes_text() { ui.ImeCursor { x: p.0, y: p.1, w: p.2, h: p.3, sel_start: 0, sel_end: 0, active: 1, pad: 0 } } else { ui.ImeCursor.inactive() }
+            if spot != writing_at { writing_at = spot; let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_ime_cursor(spot) } }
+        }
         if !trial {
             if !listening { listening = Native.drops_begin() != 0 }
             let names: Vec<u8> = Vec.zeroed_u8(65536)
             let (x, y) = (0.0f32, 0.0f32)
+            // What is opened waits while another note is on its way.
+            let more = if a.busy { 0 } else { Native.opened(mut names) }
+            if more > 0 { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(std_text(names[0..more]))); r.wake_now() }
+            let by = Native.pinched(mut x, mut y)
+            if by > 0.0 { a.update(.Pinch { by, x, y }); r.invalidate(ui.app.MAIN) }
             let n = Native.drops_take(mut names, mut x, mut y)
             if n > 0 {
                 let s = std.text.from_utf8_slice(names[0..n]) ?? ""
@@ -850,6 +872,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     match move asked_child { .Some(child) => std.sys.IoChild.abort(move child), .None => {} }
     match move fetching { .Some(child) => std.sys.IoChild.abort(move child), .None => {} }
     if live { let _ = (try std.sys.Fs.remove("$calls/open/${Native.pid()}.json")).ok() }
+    if a.agent.on { Native.agent_stop(); let _ = (try std.sys.Fs.remove(question_file)).ok() }
     if still { return 0 }
     a.play_waiting(true)
     save(mut a, dir, mut disk)
@@ -875,8 +898,9 @@ priv fn start_fetch(url: str, to: str, most: u64, seconds: u64) -> Option<std.sy
 }
 /// Asks a harness for its models, without a window; what it prints goes to a file.
 priv fn start_list(program: str, words: str, to: str) -> Option<std.sys.IoChild> needs { std.sys.Env, std.sys.Process } {
-    let c = std.sys.command("${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\cmd.exe")
-    c.raw_win_args = .Some("/d /s /c \"\"$program\" $words > \"${to.replace("/", "\\")}\" 2>nul\"")
+    let c = std.sys.command(if on_mac() { "/bin/sh" } else { "${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\cmd.exe" })
+    if on_mac() { std.sys.arg(mut c, "-c"); std.sys.arg(mut c, "exec ${shell_word(program)} $words > ${shell_word(to)} 2>/dev/null") }
+    else { c.raw_win_args = .Some("/d /s /c \"\"$program\" $words > \"${to.replace("/", "\\")}\" 2>nul\"") }
     c.timeout_ns = 60000000000
     (try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })).ok()
 }
@@ -931,6 +955,7 @@ priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if a.path.len() > 0 { sh.every("watch", std.time.millis(1500), .Watch) }
     if a.renew.phase is .Looking | .Fetching | .Starting { sh.every("update", std.time.millis(250), .Watch) }
     else if a.renew.installed && a.updates { sh.every("look", std.time.millis(if a.renew.early { 20000 } else { 1800000 }), .Watch) }
+    if a.ear >= 0 { sh.fd(a.ear, .Watch) }
     if a.toast_on { sh.every("toast-${a.beat}", std.time.millis(1900), .ToastOver) }
 }
 

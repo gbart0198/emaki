@@ -215,7 +215,9 @@ priv fn App.told_agents(a: App) -> str {
     "**$mine** will answer. Also on this computer: ${std.text.join([n.clone() for n in there if n != mine], ", ")}.\n\n`:harness` and `:model` choose who answers."
 }
 
-pub fn App.told(a: App) -> Told {
+/// What it says here, with the keys of this computer.
+pub fn App.told(a: App) -> Told { let t = a.told_plainly(); Told { title: t.title.clone(), words: said_here(t.words), keys: keys_here(t.keys) } }
+priv fn App.told_plainly(a: App) -> Told {
     if a.astray() { return if a.desk.shown { Told { title: "This is the board", words: "It comes later in the tour. The same keys bring you back to your note.", keys: "Ctrl Space" } } else { Told { title: "Back on the page", words: "The rest of the tour is on the board.", keys: "Ctrl Space" } } }
     let vim = a.vim
     match a.stop() {
@@ -332,7 +334,7 @@ priv fn App.lay_card(a: App) -> Laid {
     // The way past it, at the bottom of every other card.
     if !(a.stop() is .Hello | .Bye) {
         y += 6.0
-        if !a.stop().asks() { spots.push(Spot { does: .Skip, words: "Skip this", x: TOUR_PAD, y, w: 98.0, large: false }) }
+        if !a.stop().asks() { spots.push(Spot { does: .Skip, words: "Skip this", x: TOUR_PAD, y, w: if on_mac() { 124.0 } else { 98.0 }, large: false }) }
         spots.push(Spot { does: .End, words: "End the tour", x: w - TOUR_PAD - 78.0, y, w: 78.0, large: false })
         y += 32.0
     } else { y += 6.0 }

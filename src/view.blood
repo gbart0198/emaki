@@ -20,36 +20,76 @@ priv fn Inks.of(i: Inks, t: Tone) -> ui.Color { match t { .Text => i.text, .Mute
 pub fn ink(mut v: ui.View<Msg>, s: str, x: f32, y: f32, size: f32, face: u8, c: ui.Color) {
     let _ = v.paint_text(s, ui.PaintText { at: ui.Rect.new(x, y, 4000.0, size * 1.4), color: c, font: ui.Font.sized(size, face) })
 }
+/// A picture sign, `size` high in a square of its own: a letter of the icon font of Windows, or a symbol of the Mac. It comes after
+/// everything else that is painted in the same place, or the Mac leaves that out.
+pub fn sign(mut v: ui.View<Msg>, key: str, windows: str, mac: str, x: f32, y: f32, size: f32, c: ui.Color) {
+    if !on_mac() { ink(mut v, windows, x, y, size, ICONS, c); return }
+    // The symbols are wider than they are high, some of them, so they get a little more room around the same middle.
+    let r = ui.Rect.new(x - 4.0, y + size * 0.7 - size / 2.0 - 4.0, size + 8.0, size + 8.0)
+    at(mut v, key, r, ui.Style {}) { mut v => v.icon_styled("sign", mac, ui.Size { w: r.w, h: r.h }, ui.IconSpec { weight: 1, pt_size: size * 0.92 }, v.style(ui.Style { color: .Some(c) })) }
+}
 pub fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, radius: f32) {
     if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c, radius }) }
+}
+
+@derive(Copy) priv enum Chord { Usual, Nothing, Press(Key) }
+/// What the Mac's own chords come to, where they are others than on Windows.
+priv fn mac_chord(a: App, key: ui.KeyIn, m: ui.Mods) -> Chord {
+    if m.opt && !m.cmd && !m.ctrl { return match key { .Left => .Press(Key { ch: K_LEFT, ctrl: true }), .Right => .Press(Key { ch: K_RIGHT, ctrl: true }), .Backspace => .Press(Key { ch: K_BS, ctrl: true }), .Delete => .Press(Key { ch: K_DEL, ctrl: true }), _ => .Usual } }
+    if !m.cmd || m.opt { return .Usual }
+    let board = a.desk.shown && !a.desk.writing
+    let field = a.open || a.vol.on || a.search is .Some(_)
+    match key {
+        .Left => .Press(Key { ch: K_HOME }), .Right => .Press(Key { ch: K_END }), .Up => .Press(Key { ch: K_HOME, ctrl: true }), .Down => .Press(Key { ch: K_END, ctrl: true })
+        .Backspace => if board { .Usual } else if field || a.ed.typing() { .Press(Key { ch: 'u', ctrl: true }) } else { .Nothing }
+        .Char { ch } =>
+            if (ch == 'z' || ch == 'Z') && m.shift { .Press(Key { ch: 'y', ctrl: true }) }
+            // Copying with nothing chosen leaves everything as it is; Ctrl C is still Vim's.
+            else if ch == '[' || (ch == 'c' && (field || (!board && a.ed.selection() is .None))) { .Nothing }
+            else if ch == 'f' && a.vim && !board && !field { if a.ed.mode is .Normal { .Press(Key { ch: '/' }) } else if a.ed.mode is .Insert { .Usual } else { .Nothing } }
+            // Ctrl Space may be taken by the system, for another keyboard.
+            else if ch == 'b' { .Press(Key { ch: ' ', ctrl: true }) }
+            else { .Usual }
+        _ => .Usual
+    }
 }
 
 /// The one place all input comes in: turns it into what the app understands.
 priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let m = e.mods
+    // On a Mac the command key does what Ctrl does elsewhere, and Ctrl does it too, as Vim's fingers know it.
+    let ctrl = m.cmd || (on_mac() && m.ctrl)
     match move e.kind {
-        .Down { button, clicks } => if button is .Right && !a.desk.shown { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left { 0 } else { 1 }, shift: m.shift }) }
+        .Down { button, clicks } => {
+            // A click with Ctrl is the Mac's other button.
+            let right = button is .Right || (on_mac() && m.ctrl && button is .Left)
+            if right && !a.desk.shown { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left && !right { 0 } else { 1 }, shift: m.shift }) }
+        }
         .Leave => if a.hover > 0 || a.tour.hover > 0 { .Send(.Move { x: -1.0, y: -1.0 }) } else { .Pass }
-        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover || a.tour_over(e.x, e.y).0 != a.tour.hover { .Send(.Move { x: e.x, y: e.y, free: m.cmd }) } else { .Pass }
+        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover || a.tour_over(e.x, e.y).0 != a.tour.hover { .Send(.Move { x: e.x, y: e.y, free: ctrl }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Lift)
-        .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl: m.cmd, shift: m.shift })
-        // Ctrl pressed or let go while the hand is still.
-        .Mods => if a.desk.act is .Move { far: true, .. } | .Resize { .. } { .Send(.Move { x: a.desk.mouse_x, y: a.desk.mouse_y, free: m.cmd }) } else { .Pass }
+        .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl, shift: m.shift })
+        // A Mac does not say when a letter was let go that was pressed with the command key; that key itself has to do.
+        .Mods => if on_mac() && !m.cmd && a.held != 0 && a.held_chord { .Send(.Released) }
+            // Ctrl pressed or let go while the hand is still.
+            else if a.desk.act is .Move { far: true, .. } | .Resize { .. } { .Send(.Move { x: a.desk.mouse_x, y: a.desk.mouse_y, free: ctrl }) } else { .Pass }
         .Text { text } => .Send(.Typed(text))
+        .Composing { text, .. } => .Send(.Composing(text))
         .KeyUp { .. } => .Send(.Released)
         .Key { key, .. } => {
+            if on_mac() { match mac_chord(a, key, m) { .Nothing => return .Pass, .Press(k) => return .Send(.Key { k, shift: m.shift && k.ch != '/' && k.ch != 'y', alt: false }), .Usual => {} } }
             let plain: u32 = match key {
                 .Tab => K_TAB, .Enter => K_ENTER, .Escape => K_ESC, .Backspace => K_BS, .Space => ' ', .Delete => K_DEL
                 .Home => K_HOME, .End => K_END, .PageUp => K_PGUP, .PageDown => K_PGDN
                 .Left => K_LEFT, .Right => K_RIGHT, .Up => K_UP, .Down => K_DOWN
                 .F { n } => 0xF700 + n.to_u32()
                 // Letters come in as text; only chords are keys.
-                .Char { ch } => if m.cmd && !m.opt { if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch } } else { 0 }
+                .Char { ch } => if ctrl && !m.opt { if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch } } else { 0 }
                 _ => 0
             }
-            if key is .F { n } { return if n >= 1 && n <= 12 && !m.opt { .Send(.Key { k: Key { ch: f_key(n.to_u32()), ctrl: m.cmd }, shift: m.shift, alt: false }) } else { .Pass } }
+            if key is .F { n } { return if n >= 1 && n <= 12 && !m.opt { .Send(.Key { k: Key { ch: f_key(n.to_u32()), ctrl }, shift: m.shift, alt: false }) } else { .Pass } }
             if plain == 0 { return .Pass }
-            .Send(.Key { k: Key { ch: plain, ctrl: m.cmd }, shift: m.shift, alt: m.opt })
+            .Send(.Key { k: Key { ch: plain, ctrl }, shift: m.shift, alt: m.opt })
         }
         _ => .Pass
     }
@@ -236,8 +276,8 @@ priv fn fades(mut v: ui.View<Msg>, c: Inks) {
     }
 }
 
-/// A set page with its top left at `x`, `top`, `z` times as large, down to `low`.
-priv fn set_words(mut v: ui.View<Msg>, page: Page, c: Inks, x: f32, top: f32, z: f32, low: f32, al: f32, ground: ui.Color) {
+/// A set page with its top left at `x`, `top`, `z` times as large, its letters `letters` times, down to `low`.
+priv fn set_words(mut v: ui.View<Msg>, page: Page, c: Inks, x: f32, top: f32, z: f32, letters: f32, low: f32, al: f32, ground: ui.Color) {
     for m in page.marks {
         if top + (m.y + m.h) * z < 0.0 || top + m.y * z > low { continue }
         let col = (if m.tone is .Panel { ui.Color.mix_srgb(ground, c.text, 0.07) } else { c.of(m.tone) }).with_alpha(al)
@@ -251,7 +291,7 @@ priv fn set_words(mut v: ui.View<Msg>, page: Page, c: Inks, x: f32, top: f32, z:
         // From far away words are bars.
         if w.size * z < 4.0 { block(mut v, x + w.x * z, y + w.size * 0.45 * z, w.w * z, hi(w.size * 0.5 * z, 1.0), col.with_alpha(al * 0.4), 1.0); continue }
         if w.strike { block(mut v, x + w.x * z, y + w.size * 0.76 * z, w.w * z, 1.0, col, 0.0) }
-        ink(mut v, w.text, x + w.x * z, y, w.size * z, w.face, col)
+        ink(mut v, w.text, x + w.x * z, y, w.size * letters, w.face, col)
     }
 }
 
@@ -260,7 +300,7 @@ priv fn draw_page(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, scroll: f32, p
     let x = g.page_text_x
     // It fades in as it arrives.
     let al = ui.clamp01(part * 1.6 - 0.6)
-    set_words(mut v, a.page, c, x, top, 1.0, a.h, al, c.panel)
+    set_words(mut v, a.page, c, x, top, 1.0, 1.0, a.h, al, c.panel)
     if a.page.words.len() == 0 && a.page.marks.len() == 0 { ink(mut v, "The page appears here as you write.", x, top + 3.0, 17.0 * a.zoom, SERIF_ITALIC, c.faint.with_alpha(al)) }
     // Text leaves softly at both ends.
     v.rect("fade", ui.Box { w: .Fill, h: .Fixed(TOP - 14.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: c.panel, to: c.panel.with_alpha(0.0), vertical: true }) }) })
@@ -349,6 +389,7 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
         let first = less(top.to_u64(), 0)
         for i in first..min(l.found.len(), first + SHOWN + 1) {
             let e = l.found[i]
+            let hint = if l.list is .Commands { said_here(e.hint) } else { e.hint.clone() }
             let place = i.to_f32() - top
             let ey = FIELD_H + 6.0 + place * ENTRY_H
             if ey < FIELD_H - ENTRY_H { continue }
@@ -359,7 +400,7 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
             let al = come * edge
             let dy = (1.0 - come) * 8.0
             let f = ui.Font.sized(14.5, ui.FACE_REGULAR)
-            let hint_w = if e.hint.len() > 0 { if l.list is .Binds { caps(mut v, e.hint, 0.0, 0.0, c, 0.0, false) } else { v.measure_text(e.hint, ui.Font.sized(12.0, ui.FACE_REGULAR)) } } else { 0.0 }
+            let hint_w = if e.hint.len() > 0 { if l.list is .Binds { caps(mut v, e.hint, 0.0, 0.0, c, 0.0, false) } else { v.measure_text(hint, ui.Font.sized(12.0, ui.FACE_REGULAR)) } } else { 0.0 }
             let left: f32 = if l.list is .Binds { if w < 460.0 { 22.0 } else { 150.0 } } else { 22.0 }
             if left > 22.0 { ink(mut v, e.tag, 22.0, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, (if e.tag.ends_with("yours") { c.accent } else { c.muted }).with_alpha(al)) }
             let title = fitted(mut v, e.title, f, w - 38.0 - left - hint_w)
@@ -374,7 +415,7 @@ priv fn draw_launch(mut v: ui.View<Msg>, a: App, c: Inks, open: f32) {
                 block(mut v, 22.0 + from, ey + 29.0 + dy, to - from, 1.5, c.accent.with_alpha(al), 0.75)
             }
             if l.list is .Binds { let _ = caps(mut v, e.hint, w - 20.0 - hint_w, ey + 9.0 + dy, c, al, true) }
-            else if e.hint.len() > 0 { ink(mut v, e.hint, w - 22.0 - hint_w, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, c.muted.with_alpha(al)) }
+            else if e.hint.len() > 0 { ink(mut v, hint, w - 22.0 - hint_w, ey + 12.0 + dy, 12.0, ui.FACE_REGULAR, c.muted.with_alpha(al)) }
         }
     }
 }
@@ -388,6 +429,7 @@ priv fn fitted(mut v: ui.View<Msg>, s: str, f: ui.Font, room: f32) -> str {
 
 /// Keys drawn as keys, from `x` on; answers how wide they are. With `draw` false it only measures.
 priv fn caps(mut v: ui.View<Msg>, keys: str, x: f32, y: f32, c: Inks, al: f32, draw: bool) -> f32 {
+    let keys = keys_here(keys)
     let at = x
     let f = ui.Font.sized(12.0, MONO)
     for way in keys.split(", ") {

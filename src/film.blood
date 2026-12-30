@@ -112,8 +112,8 @@ pub fn draw_film(mut v: ui.View<Msg>, a: App, c: Inks) {
         if f.held.len() > 0 {
             if a.tex.get_view(f.held) is .None {
                 block(mut v, f.x + 14.0, f.y + 16.0, 138.0, 34.0, c.text.with_alpha(0.92), 8.0)
-                ink(mut v, "\u{EB9F}", f.x + 24.0, f.y + 23.0, 17.0, ICONS, c.bg)
                 ink(mut v, f.held, f.x + 50.0, f.y + 23.5, 13.0, ui.FACE_REGULAR, c.bg)
+                sign(mut v, "film-photo", "\u{EB9F}", "photo", f.x + 24.0, f.y + 23.0, 17.0, c.bg)
             }
         }
         v.stack("pointer", ui.Box { w: .Fill, h: .Fill }) { mut v =>

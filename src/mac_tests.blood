@@ -1,0 +1,30 @@
+/// What is said and written differently on a Mac.
+namespace emaki
+
+test "keys have the names of the Mac there, and Vim keeps its own" {
+    assert keys_on_mac("Ctrl K") == "⌘ K"
+    assert keys_on_mac("Ctrl Space") == "Ctrl Space"
+    assert keys_on_mac("Ctrl Shift S") == "⇧ ⌘ S"
+    assert keys_on_mac("Ctrl D, Ctrl U") == "Ctrl D, Ctrl U"
+    assert keys_on_mac("Ctrl Z, Ctrl Y") == "⌘ Z, ⇧ ⌘ Z"
+    assert keys_on_mac("F11") == "⌃ ⌘ F"
+    assert keys_on_mac("paste one with Ctrl V") == "paste one with ⌘ V"
+    assert keys_on_mac("Select; with Ctrl by words") == "Select; with ⌥ by words"
+}
+
+test "nothing in a name reaches the shell" {
+    assert shell_word("a b") == "'a b'"
+    assert shell_word("it's $$(x)") == "'it'\\''s $$(x)'"
+}
+
+test "while writing on a Mac, taking back and choosing everything work with Vim's keys on" {
+    if !on_mac() { return }
+    let a = App.new()
+    play_keys(mut a, "<esc>ione")
+    play_keys(mut a, "<c-z>")
+    assert a.ed.is_empty() && a.ed.typing()
+    play_keys(mut a, "<c-y>")
+    assert a.ed.text().trim() == "one" && a.ed.typing()
+    play_keys(mut a, "<c-a>")
+    assert a.ed.selection() is .Some(_)
+}

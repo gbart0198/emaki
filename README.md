@@ -4,20 +4,23 @@
 
 **[Watch the trailer with sound](film/trailer.mp4)** (69 seconds): how do you get past a guard who sees the whole bridge?
 
-> **Emaki is in alpha and still being developed**, for Windows only. Things may change or break, so keep copies of notes that matter. Found a bug or
+> **Emaki is in alpha and still being developed**, for Windows and, built from source, for the Mac. Things may change or break, so keep copies of notes that matter. Found a bug or
 > have an idea? Feel free to [open an issue](https://github.com/gbart0198/emaki/issues), or fork it and make a pull request; [Working on it](#working-on-it) says how to build it.
 
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
 A blank page, a blinking cursor and Vim's keys, or [ordinary ones](#keys-for-writing). Around the page is a board for blocks, pictures and drawings, which
-an [agent](#agents) can work on beside you. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
-The app is about 8,000 lines of Blood, in [`src/`](src), and two C files of about 700 lines for parts of Windows (sound, pictures and the words in them,
-dropped files, starting agents, outlines of letters), in [`native/`](native). GitHub does not know Blood yet, so it shows no language for this project.
+an [agent](#agents) can work on beside you. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows and the Mac.
+The app is about 9,000 lines of Blood, in [`src/`](src). For the parts of the system it needs (sound, pictures and the words in them,
+dropped files, starting agents, outlines of letters) the Mac's side is Blood too, in [`src/mac.blood`](src/mac.blood); on Windows it is two C files
+of about 700 lines, in [`native/`](native). GitHub does not know Blood yet, so it shows no language for this project.
 
 [Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4).
 
 **[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it:
 *More info*, then *Run anyway*. It needs Windows 10 (1809 or newer) or 11 and a 64-bit processor with AVX2 (most since about 2013).
+On a Mac (Apple silicon, macOS 15 or newer) `sh build-mac.sh install` [builds it](#working-on-it) and puts it into Applications.
+
 **emaki-setup** installs it for you alone, without admin rights; the zip runs from wherever you unpack it. Give it a file to open one: `Emaki.exe some.md`.
 
 The installed Emaki looks for a new version once a day and offers it in the corner; **Update and restart** does the rest and opens your note again.
@@ -27,6 +30,9 @@ Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment a
 until then a note is called after the day and the time. `:folder` shows where a note is, and `:delete` moves it to `Documents/Emaki/.trash`.
 
 **New to Vim?** Emaki starts with its keys. A blank note is ready to write in; Esc stops writing and `i` starts again. For ordinary keys press Ctrl K, type `vim` and press Enter.
+
+The keys here are those of Windows. On a Mac ⌘ stands for Ctrl, except in Vim's own chords (Ctrl R, D, U, W) and for the board, which is Ctrl Space
+there too, or ⌘ B; by words you go with ⌥, two fingers on the trackpad zoom, and Ctrl ⌘ F is full screen. The app shows the keys of the computer it runs on.
 
 | Keys | |
 |---|---|
@@ -70,7 +76,7 @@ it leads to a new block. `:scale` says what a step of the dots stands for, such 
 Blocks you move or widen by hand snap to those around them: edges, middles, and the quarters of their sides, with a line that shows it.
 Hold Ctrl to move freely; `:snap` turns it off.
 
-The words in pictures are read by the text recognition of Windows, on your computer, in the languages Windows has it for. Print and screenshots work
+The words in pictures are read by the text recognition of Windows or the Mac, on your computer, in the languages it has. Print and screenshots work
 well, handwriting often does not. What was read is kept in `words.json` beside the pictures.
 
 Marker and highlighter stick to the picture or text they are drawn on. Blocks and pictures are kept in `Name.files` beside `Name.md`.
@@ -88,7 +94,7 @@ it out), `:stop` stops the agent.
 **With your files:** `:project` chooses a folder that agents asked from this note work in and may change. Emaki remembers it for each note; it does not
 open the folder or show what is in it. Without one, an agent changes only the board.
 
-**From your harness:** the setup can put the `emaki` command on your PATH (from the zip, add its `bin` folder; from a build, `dist/bin`). Give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
+**From your harness:** the setup can put the `emaki` command on your PATH (from the zip, add its `bin` folder; from a build, `dist/bin`; on a Mac the build puts it into `~/.local/bin`). Give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
 `emaki guide`). Then "look at my board" means the one you have open.
 
 ```sh
@@ -147,6 +153,7 @@ the keys of that mode, or on a button of the board's bar for its key. The tools 
 . ./env.sh                      # Blood and Clang on the path
 blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
+sh build-mac.sh                 # on a Mac: dist/Emaki.app with the command inside; `install` or `release` after it
 sh release.sh                   # setup and zip in release/ (needs Inno Setup 6), signed when SIGN_CERT names a certificate
 git push origin v0.0.9          # a tag makes a release on GitHub; it says what is in notes/v0.0.9.md
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
@@ -168,7 +175,8 @@ git push origin v0.0.9          # a tag makes a release on GitHub; it says what 
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
 | `src/models.blood` | the models each agent has, and finding one |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |
-| `src/sound.blood`, `native/emaki_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |
+| `src/sound.blood` | the keyboards |
+| `src/native.blood`, `src/mac.blood`, `src/windows.blood` | what the system has to do; how the Mac does it, in Blood; how Windows does, handing over to `native/emaki_win.c` |
 | `src/film.blood`, `film/` | the teaser, played from `film/teaser.txt`; the trailer is made in `film/trailer/` |
 | `src/main.blood`, `src/files.blood` | window, files, clipboard |
 

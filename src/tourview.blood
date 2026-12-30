@@ -84,7 +84,7 @@ pub fn draw_tour(mut v: ui.View<Msg>, a: App, c: Inks) {
             v.tris(ink_mesh([(mx - 5.0 * won, my + 0.5 * won), (mx - 1.5 * won, my + 4.0 * won), (mx + 5.0 * won, my - 4.0 * won)], 0.0, 0.0, 1.0, 2.2, face, true).view_of())
         }
         let words = come(fresh, if hello { 350.0 } else { 90.0 })
-        if t.page_for == tour_words(a) { set_words(mut v, t.page, c, TOUR_PAD, a.tour_head() + (1.0 - words) * 8.0, 1.0, h, words, face) }
+        if t.page_for == tour_words(a) { set_words(mut v, t.page, c, TOUR_PAD, a.tour_head() + (1.0 - words) * 8.0, 1.0, 1.0, h, words, face) }
         if told.keys.len() > 0 { tour_caps(mut v, told.keys, TOUR_PAD, a.tour_keys_y() + (1.0 - come(fresh, 170.0)) * 8.0, c, come(fresh, 170.0), if rests { 0.0 } else { part }, won) }
         let buttons = come(fresh, if hello { 600.0 } else { 220.0 })
         let all = a.tour_spots()

@@ -12,7 +12,35 @@ Package {
         Dep { name: "image", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["emaki_*"]
+        symbols: ["emaki_*",
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "objc_getClass",
+            "sel_registerName", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject",
+            "CFStringCreateWithBytes", "CFStringGetCString", "CFAutorelease", "CFRelease", "getpid", "proc_pidpath", "kill",
+            "waitpid", "confstr", "getcwd", "access", "setenv", "clock_gettime_nsec_np", "memcpy", "memmove", "open", "kqueue", "kevent", "popen",
+            "fwrite", "pclose", "CGImageSourceCreateWithURL", "CGImageSourceCreateThumbnailAtIndex", "CGImageGetWidth",
+            "CGImageGetHeight", "CGColorSpaceCreateWithName", "CGBitmapContextCreate", "CGContextDrawImage",
+            "CTFontManagerRegisterFontsForURL", "CTFontCreateWithName", "CTFontCreateCopyWithSymbolicTraits",
+            "CFAttributedStringCreate", "CTLineCreateWithAttributedString", "CTLineGetTypographicBounds", "CTLineGetGlyphRuns",
+            "CTRunGetAttributes", "CTRunGetGlyphCount", "CTRunGetGlyphs", "CTRunGetPositions", "CTFontCreatePathForGlyph",
+            "NSMutableDictionary", "NSNumber", "NSMutableArray", "NSURL", "NSData", "new", "alloc", "dictionary", "array",
+            "setObject:forKey:", "numberWithInt:", "addObject:", "removeObjectAtIndex:", "count", "objectAtIndex:",
+            "fileURLWithPath:", "URLWithString:", "path", "isFileURL", "AVAudioEngine", "AVAudioPlayerNode", "AVAudioFormat",
+            "AVAudioPCMBuffer", "mainMixerNode", "outputNode", "attachNode:", "connect:to:format:", "startAndReturnError:",
+            "isRunning", "pause", "stop", "play", "initStandardFormatWithSampleRate:channels:", "initWithPCMFormat:frameCapacity:",
+            "setFrameLength:", "floatChannelData", "scheduleBuffer:atTime:options:completionHandler:", "NSBitmapImageRep",
+            "imageRepWithData:", "representationUsingType:properties:", "writeToFile:atomically:", "VNImageRequestHandler",
+            "VNRecognizeTextRequest", "initWithCGImage:options:", "setRecognitionLevel:", "setUsesLanguageCorrection:",
+            "setAutomaticallyDetectsLanguage:", "performRequests:error:", "results", "topCandidates:", "string",
+            "boundingBoxForRange:error:", "boundingBox", "NSPasteboard", "generalPasteboard", "pasteboardItems", "stringForType:",
+            "dataForType:", "NSOpenPanel", "UTType", "openPanel", "typeWithIdentifier:", "setAllowedContentTypes:",
+            "setCanChooseFiles:", "setCanChooseDirectories:", "setCanCreateDirectories:", "setPrompt:", "runModal", "URL",
+            "NSWorkspace", "sharedWorkspace", "openURL:", "NSApplication", "sharedApplication", "activateIgnoringOtherApps:",
+            "windows", "contentView", "subviews", "isKindOfClass:", "bounds", "registerForDraggedTypes:", "draggingLocation",
+            "draggingPasteboard", "magnification", "locationInWindow", "NSFont", "systemFontOfSize:weight:", "objectForKey:",
+            "NSBezierPath", "bezierPathWithCGPath:", "elementCount", "elementAtIndex:associatedPoints:"
+        ]
+        // The Mac needs no C: src/mac.blood calls these itself.
+        macos: Link { frameworks: ["AppKit", "AVFAudio", "CoreGraphics", "CoreText", "Foundation", "ImageIO", "UniformTypeIdentifiers", "Vision"] }
         windows: Link {
             c_sources: ["native/emaki_win.c", "native/emaki_words.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]

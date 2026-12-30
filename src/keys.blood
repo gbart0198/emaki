@@ -216,6 +216,23 @@ imap jj <Esc>
 
 // Showing them
 
+/// Keys as they are called on this computer. Emaki names them as on Windows; a Mac has the command key in the place of Ctrl, and
+/// its own ways to move by words. Vim's chords stay with Ctrl there too, and so does the board, as the system has the space bar.
+pub fn keys_here(s: str) -> str { if on_mac() { keys_on_mac(s) } else { s.clone() } }
+/// The same in a sentence or a list, where the signs stand close together.
+pub fn said_here(s: str) -> str { if on_mac() { keys_on_mac(s).replace("⌘ ", "⌘").replace("⇧ ", "⇧").replace("⌥ ", "⌥").replace("⌃ ", "⌃") } else { s.clone() } }
+/// The signs of a Mac's keys as words, for finding them.
+priv fn said_keys(s: str) -> str { keys_on_mac(s).replace("⌘", "cmd command").replace("⌥", "option alt").replace("⇧", "shift").replace("⌃", "ctrl control") }
+pub fn keys_on_mac(s: str) -> str {
+    let out = s.clone()
+    for p in [
+        ("Ctrl Space", "\u{1}Space"), ("Ctrl D, Ctrl U", "\u{1}D, \u{1}U"), ("Ctrl W", "\u{1}W"), ("Ctrl U", "\u{1}U"), ("Ctrl R", "\u{1}R"),
+        ("Ctrl Home", "⌘ ↑"), ("Ctrl End", "⌘ ↓"), ("Ctrl Backspace", "⌥ Backspace"), ("Ctrl Del", "⌥ Del"), ("Ctrl ←", "⌥ ←"), ("Ctrl →", "⌥ →"), ("Ctrl Y", "⇧ ⌘ Z"),
+        ("Ctrl Shift ", "⇧ ⌘ "), ("F11", "⌃ ⌘ F"), ("F1", "fn F1"), ("turn the wheel with Ctrl to zoom", "pinch to zoom"), ("with Ctrl by words", "with ⌥ by words"), ("hold Ctrl", "hold ⌘"), ("Ctrl wheel", "Pinch, Ctrl wheel"), ("Ctrl ", "⌘ "), ("\u{1}", "Ctrl ")
+    ] { out = out.replace(p.0, p.1) }
+    out
+}
+
 /// A key as people call it.
 priv fn key_name(k: Key) -> str {
     let c = k.ch
@@ -316,7 +333,7 @@ pub fn Keys.find_binds(k: Keys, query: str) -> Vec<Entry> {
     let q = query.trim()
     for b in k.binds(.None) {
         let tag = if b.own { "${mode_name(b.mode)} · yours" } else { mode_name(b.mode) }
-        if q.len() == 0 || b.keys.contains(q) || has_words("$tag ${b.keys} ${b.what}", q) { out.push(Entry { cmd: b.cmd, title: b.what.clone(), hint: b.keys.clone(), tag }) }
+        if q.len() == 0 || b.keys.contains(q) || keys_here(b.keys).contains(q) || has_words("$tag ${b.keys} ${keys_here(b.keys)} ${if on_mac() { said_keys(b.keys) } else { "" }} ${b.what}", q) { out.push(Entry { cmd: b.cmd, title: said_here(b.what), hint: b.keys.clone(), tag }) }
     }
     out
 }

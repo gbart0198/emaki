@@ -1,5 +1,5 @@
-/// New versions: asking GitHub for the newest release of this repository, and putting it in. Windows' own curl does the talking, so
-/// it is Windows that checks who is at the other end. What was fetched has to be the setup of a newer version, from its exact
+/// New versions: asking GitHub for the newest release of this repository, and putting it in. The system's own curl does the talking, so
+/// it is the system that checks who is at the other end. What was fetched has to be the setup of a newer version, from its exact
 /// address, and as GitHub describes it to the last bit. Nothing is fetched or run until the person says so; the app only looks.
 namespace emaki
 
@@ -48,7 +48,8 @@ pub fn newer(a: str, b: str) -> bool {
     let (Some(x), Some(y)) = (version_of(a), version_of(b)) else { return false }
     x.0 > y.0 || (x.0 == y.0 && (x.1 > y.1 || (x.1 == y.1 && x.2 > y.2)))
 }
-pub fn setup_name(version: str) -> str { "emaki-setup-$version.exe" }
+/// A Mac has no setup: what is offered there is the page to get it from.
+pub fn setup_name(version: str) -> str { if on_mac() { "Emaki-$version-mac.zip" } else { "emaki-setup-$version.exe" } }
 
 /// The newest version in GitHub's list that is newer than `mine`. Alphas count: so far there is nothing else.
 pub fn newest(json: str, mine: str, repo: str) -> Result<Option<Release>, str> {
@@ -87,7 +88,7 @@ pub fn is_setup(bytes: Vec<u8>, r: Release) -> bool {
 
 /// The command that fetches `url` into a file: only https, also after being sent on, and without the person's own curl settings.
 pub fn fetch_command(url: str, to: str, most: u64, seconds: u64) -> std.sys.Command needs { std.sys.Env } {
-    let c = std.sys.command("${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\curl.exe")
+    let c = std.sys.command(if on_mac() { "/usr/bin/curl" } else { "${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\curl.exe" })
     for a in ["--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-redirs", "5", "--connect-timeout", "15", "--max-time", "$seconds", "--max-filesize", "$most", "--user-agent", "emaki/$VERSION", "--output", to.clone(), "--", url.clone()] { std.sys.arg(mut c, a) }
     c
 }

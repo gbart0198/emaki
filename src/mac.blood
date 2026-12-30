@@ -1,0 +1,784 @@
+/// Emaki on the Mac. All of it is Blood: it talks to the frameworks of macOS itself, with no C or Objective-C of ours between.
+/// Sound is AVAudioEngine, pictures ImageIO, their words Vision, letters Core Text, dialogs and the clipboard AppKit.
+namespace emaki
+
+/// Something of the system's: an object, a class, a selector, or a Core Foundation reference.
+@derive(Copy) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(C) pub struct MacPoint { x: f64, y: f64 }
+@derive(Copy) @repr(C) pub struct MacRect { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy) @repr(C) pub struct MacRange { at: i64, n: i64 }
+@derive(Copy) @repr(C) pub struct MacEvent { ident: u64, filter: i16, flags: u16, fflags: u32, data: i64, udata: u64 }
+@derive(Copy) @repr(C) pub struct MacTime { s: i64, ns: i64 }
+
+@target(os: "macos")
+pub extern service Mac {
+    // Objective-C itself
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_end(p: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Obj = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn class_named(@ptr name: [u8]) -> Option<Obj> = "objc_getClass"
+    fn selector(@ptr name: [u8]) -> Obj = "sel_registerName"
+    fn add_method(cls: Obj, sel: Obj, imp: u64, @ptr types: [u8]) -> u8 = "class_addMethod"
+    /// What waits for the app is kept with the class of the application, under a selector.
+    fn keep(on: Obj, key: Obj, value: Option<Obj>, how: u64) = "objc_setAssociatedObject"
+    fn kept(on: Obj, key: Obj) -> Option<Obj> = "objc_getAssociatedObject"
+
+    // Text, lists and numbers
+    fn cf_text(alloc: u64, s: [u8], encoding: u32, external: u8) -> Option<Obj> = "CFStringCreateWithBytes"
+    fn cf_words(s: Obj, mut out: [u8], encoding: u32) -> u8 = "CFStringGetCString"
+    fn cf_soon(o: Obj) -> Obj = "CFAutorelease"
+    fn cf_release(o: Obj) = "CFRelease"
+    @objc_class("NSMutableDictionary") fn dictionary() -> Obj
+    @objc_class("NSNumber") fn number() -> Obj
+    @objc_class("NSMutableArray") fn array() -> Obj
+    @objc_class("NSURL") fn url() -> Obj
+    @objc_class("NSData") fn data() -> Obj
+    @objc("new") fn new(cls: Obj) -> Obj
+    @objc("alloc") fn alloc(cls: Obj) -> Obj
+    @objc("dictionary") fn a_dictionary(cls: Obj) -> Obj
+    @objc("array") fn an_array(cls: Obj) -> Obj
+    @objc("setObject:forKey:") fn put(d: Obj, value: Obj, key: Obj)
+    @objc("numberWithInt:") fn int_number(cls: Obj, n: i32) -> Obj
+    @objc("addObject:") fn add(a: Obj, o: Obj)
+    @objc("removeObjectAtIndex:") fn drop_at(a: Obj, i: u64)
+    @objc("count") fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") fn at(a: Obj, i: u64) -> Obj
+    @objc("fileURLWithPath:") fn file_url(cls: Obj, path: Obj) -> Obj
+    @objc("URLWithString:") fn web_url(cls: Obj, s: Obj) -> Option<Obj>
+    @objc("path") fn url_path(u: Obj) -> Option<Obj>
+    @objc("isFileURL") fn is_file(u: Obj) -> u8
+
+    // The system
+    fn getpid() -> i32 = "getpid"
+    fn pid_path(pid: i32, mut out: [u8]) -> i32 = "proc_pidpath"
+    fn signal(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill"
+    fn reap(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
+    fn usual_dir(which: i32, mut out: [u8]) -> u64 = "confstr"
+    fn cwd(mut out: [u8]) -> Option<std.ffi.Ptr<u8>> = "getcwd"
+    fn can(@ptr path: [u8], how: i32) -> i32 = "access"
+    fn setenv(@ptr name: [u8], @ptr value: [u8], over: i32) -> i32 = "setenv"
+    fn uptime(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    fn open_dir(@ptr path: [u8], flags: i32) -> i32 = "open"
+    fn queue() -> i32 = "kqueue"
+    fn events(q: i32, @ptr change: Option<[MacEvent]>, changes: i32, @ptr mut out: [MacEvent], cap: i32, wait: MacTime) -> i32 = "kevent"
+    fn pipe_open(@ptr cmd: [u8], @ptr mode: [u8]) -> Option<Obj> = "popen"
+    fn pipe_write(px: [u8], times: u64, to: Obj) -> u64 = "fwrite"
+    fn pipe_close(p: Obj) -> i32 = "pclose"
+
+    // Sound
+    @objc_class("AVAudioEngine") fn engine() -> Obj
+    @objc_class("AVAudioPlayerNode") fn player() -> Obj
+    @objc_class("AVAudioFormat") fn format() -> Obj
+    @objc_class("AVAudioPCMBuffer") fn buffer() -> Obj
+    @objc("mainMixerNode") fn mixer(e: Obj) -> Obj
+    @objc("outputNode") fn output(e: Obj) -> Obj
+    @objc("attachNode:") fn attach(e: Obj, node: Obj)
+    @objc("connect:to:format:") fn connect(e: Obj, from: Obj, to: Obj, format: Option<Obj>)
+    @objc("startAndReturnError:") fn start(e: Obj, error: Option<Obj>) -> u8
+    @objc("isRunning") fn running(e: Obj) -> u8
+    @objc("pause") fn pause(e: Obj)
+    @objc("stop") fn stop(e: Obj)
+    @objc("play") fn play(p: Obj)
+    @objc("initStandardFormatWithSampleRate:channels:") fn init_format(f: Obj, rate: f64, channels: u32) -> Obj
+    @objc("initWithPCMFormat:frameCapacity:") fn init_buffer(b: Obj, f: Obj, frames: u32) -> Obj
+    @objc("setFrameLength:") fn set_frames(b: Obj, n: u32)
+    @objc("floatChannelData") fn channels(b: Obj) -> u64
+    @objc("scheduleBuffer:atTime:options:completionHandler:") fn schedule(p: Obj, b: Obj, at: Option<Obj>, options: u64, done: Option<Obj>)
+
+    fn look_up(@ptr mut out: [u64], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn fill(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memmove"
+
+    // Pictures
+    fn picture_source(url: Obj, options: Option<Obj>) -> Option<Obj> = "CGImageSourceCreateWithURL"
+    fn picture_small(source: Obj, i: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
+    fn picture_w(i: Obj) -> u64 = "CGImageGetWidth"
+    fn picture_h(i: Obj) -> u64 = "CGImageGetHeight"
+    fn colours(name: Obj) -> Option<Obj> = "CGColorSpaceCreateWithName"
+    fn canvas(@ptr mut px: [u8], w: u64, h: u64, bits: u64, row: u64, colours: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn paint(c: Obj, move r: MacRect, image: Obj) = "CGContextDrawImage"
+    @objc_class("NSBitmapImageRep") fn bitmap() -> Obj
+    @objc("imageRepWithData:") fn bitmap_of(cls: Obj, d: Obj) -> Option<Obj>
+    @objc("representationUsingType:properties:") fn encoded(b: Obj, kind: u64, properties: Obj) -> Option<Obj>
+    @objc("writeToFile:atomically:") fn write(d: Obj, path: Obj, whole: u8) -> u8
+
+    // The words in them
+    @objc_class("VNImageRequestHandler") fn reader() -> Obj
+    @objc_class("VNRecognizeTextRequest") fn asking() -> Obj
+    @objc("initWithCGImage:options:") fn init_reader(h: Obj, image: Obj, options: Obj) -> Obj
+    @objc("setRecognitionLevel:") fn set_level(r: Obj, level: i64)
+    @objc("setUsesLanguageCorrection:") fn set_correct(r: Obj, on: u8)
+    @objc("setAutomaticallyDetectsLanguage:") fn set_detect(r: Obj, on: u8)
+    @objc("performRequests:error:") fn perform(h: Obj, all: Obj, error: Option<Obj>) -> u8
+    @objc("results") fn results(r: Obj) -> Option<Obj>
+    @objc("topCandidates:") fn best(o: Obj, n: u64) -> Obj
+    @objc("string") fn string(o: Obj) -> Obj
+    @objc("boundingBoxForRange:error:") fn box_of(o: Obj, move r: MacRange, error: Option<Obj>) -> Option<Obj>
+    @objc("boundingBox") fn bounds(o: Obj) -> MacRect
+
+    // The clipboard, dialogs, and opening things
+    @objc_class("NSPasteboard") fn pasteboard() -> Obj
+    @objc("generalPasteboard") fn general(cls: Obj) -> Obj
+    @objc("pasteboardItems") fn items(p: Obj) -> Option<Obj>
+    @objc("stringForType:") fn string_for(p: Obj, kind: Obj) -> Option<Obj>
+    @objc("dataForType:") fn data_for(p: Obj, kind: Obj) -> Option<Obj>
+    @objc_class("NSOpenPanel") fn open_panel() -> Obj
+    @objc_class("UTType") fn kinds() -> Obj
+    @objc("openPanel") fn panel(cls: Obj) -> Obj
+    @objc("typeWithIdentifier:") fn kind(cls: Obj, name: Obj) -> Option<Obj>
+    @objc("setAllowedContentTypes:") fn allow(p: Obj, kinds: Obj)
+    @objc("setCanChooseFiles:") fn choose_files(p: Obj, on: u8)
+    @objc("setCanChooseDirectories:") fn choose_dirs(p: Obj, on: u8)
+    @objc("setCanCreateDirectories:") fn create_dirs(p: Obj, on: u8)
+    @objc("setPrompt:") fn set_prompt(p: Obj, s: Obj)
+    @objc("runModal") fn run_modal(p: Obj) -> i64
+    @objc("URL") fn chosen(p: Obj) -> Option<Obj>
+    @objc_class("NSWorkspace") fn workspace() -> Obj
+    @objc("sharedWorkspace") fn shared_workspace(cls: Obj) -> Obj
+    @objc("openURL:") fn open_url(w: Obj, u: Obj) -> u8
+
+    // The window: things dropped on it, files opened from the Finder, two fingers
+    @objc_class("NSApplication") fn application() -> Obj
+    @objc("sharedApplication") fn shared_application(cls: Obj) -> Obj
+    @objc("activateIgnoringOtherApps:") fn activate(a: Obj, others: u8)
+    @objc("windows") fn windows(a: Obj) -> Obj
+    @objc("contentView") fn content(w: Obj) -> Option<Obj>
+    @objc("subviews") fn subviews(v: Obj) -> Obj
+    @objc("isKindOfClass:") fn is_a(o: Obj, cls: Obj) -> u8
+    @objc("bounds") fn view_bounds(v: Obj) -> MacRect
+    @objc("registerForDraggedTypes:") fn accept(v: Obj, kinds: Obj)
+    @objc("draggingLocation") fn drag_at(info: Obj) -> MacPoint
+    @objc("draggingPasteboard") fn drag_board(info: Obj) -> Obj
+    @objc("magnification") fn magnification(e: Obj) -> f64
+    @objc("locationInWindow") fn event_at(e: Obj) -> MacPoint
+    @c_symbol("emaki_mac_drag") fn on_drag() -> std.ffi.CFn<fn(u64, u64, Obj) -> u64>
+    @c_symbol("emaki_mac_drop") fn on_drop() -> std.ffi.CFn<fn(u64, u64, Obj) -> u8>
+    @c_symbol("emaki_mac_pinch") fn on_pinch() -> std.ffi.CFn<fn(u64, u64, Obj) -> ()>
+    @c_symbol("emaki_mac_opened") fn on_opened() -> std.ffi.CFn<fn(u64, u64, Obj, Obj) -> ()>
+
+    // Letters
+    fn font_register(url: Obj, scope: u32, error: Option<Obj>) -> u8 = "CTFontManagerRegisterFontsForURL"
+    fn font_named(name: Obj, size: f64, matrix: Option<Obj>) -> Obj = "CTFontCreateWithName"
+    fn font_slanted(f: Obj, size: f64, matrix: Option<Obj>, value: u32, mask: u32) -> Option<Obj> = "CTFontCreateCopyWithSymbolicTraits"
+    @objc_class("NSFont") fn fonts() -> Obj
+    @objc("systemFontOfSize:weight:") fn system_font(cls: Obj, size: f64, weight: f64) -> Obj
+    fn styled(alloc: u64, s: Obj, how: Obj) -> Obj = "CFAttributedStringCreate"
+    fn line_of(s: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn line_width(l: Obj, up: u64, down: u64, lead: u64) -> f64 = "CTLineGetTypographicBounds"
+    fn runs_of(l: Obj) -> Obj = "CTLineGetGlyphRuns"
+    fn run_look(r: Obj) -> Obj = "CTRunGetAttributes"
+    @objc("objectForKey:") fn value_of(d: Obj, key: Obj) -> Option<Obj>
+    fn run_count(r: Obj) -> i64 = "CTRunGetGlyphCount"
+    fn run_glyphs(r: Obj, move which: MacRange, @ptr mut out: [u16]) = "CTRunGetGlyphs"
+    fn run_places(r: Obj, move which: MacRange, @ptr mut out: [MacPoint]) = "CTRunGetPositions"
+    fn outline_of(f: Obj, glyph: u16, matrix: Option<Obj>) -> Option<Obj> = "CTFontCreatePathForGlyph"
+    @objc_class("NSBezierPath") fn beziers() -> Obj
+    @objc("bezierPathWithCGPath:") fn bezier(cls: Obj, p: Obj) -> Obj
+    @objc("elementCount") fn elements(p: Obj) -> i64
+    @objc("elementAtIndex:associatedPoints:") fn element(p: Obj, i: i64, @ptr mut points: [MacPoint]) -> u64
+}
+
+priv const UTF8: u32 = 0x08000100
+priv const RATE: f64 = 48000.0
+/// How many keys can sound at once.
+priv const PLAYERS: u64 = 24
+
+/// With an end for C.
+priv fn cz(s: str) -> Vec<u8> { let b = std.bytes.of_str(s); b.push(0); b }
+priv fn ns(s: str) -> Obj needs { Mac } {
+    match Mac.cf_text(0, std.bytes.of_str(s), UTF8, 0) { .Some(o) => Mac.cf_soon(o), .None => ns("") }
+}
+priv fn words_of(o: Obj) -> str needs { Mac } {
+    let n: u64 = 1024
+    while n <= 4194304 {
+        let b: Vec<u8> = Vec.zeroed_u8(n)
+        if Mac.cf_words(o, mut b, UTF8) != 0 {
+            let end: u64 = 0
+            while end < n && b[end] != 0 { end += 1 }
+            return std_text(b[0..end])
+        }
+        n *= 8
+    }
+    ""
+}
+priv fn whole(n: i32) -> u64 { if n > 0 { n.to_u64() } else { 0 } }
+/// Hands words to whoever asked; what does not fit is left out.
+priv fn give(s: str, mut out: [u8]) -> u64 {
+    if s.len() > out.len() { return 0 }
+    let b = std.bytes.of_str(s)
+    for i in 0..b.len() { out[i] = b[i] }
+    b.len()
+}
+/// For the shell, as one word whatever is in it.
+pub fn shell_word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+// Sound: a clip is laid out for both ears as it is played, and one of a few players takes it. The system mixes them.
+
+@derive(Copy) priv struct Sound { engine: Obj, format: Obj }
+priv struct Speaker { sound: Option<Sound> = .None, players: Vec<Obj> = [], next: u64 = 0, last: u64 = 0, on: bool = false }
+
+priv fn open_speaker() -> Speaker needs { Mac } {
+    let engine = Mac.new(Mac.engine())
+    let format = Mac.init_format(Mac.alloc(Mac.format()), RATE, 2)
+    let s = Speaker { sound: .Some(Sound { engine, format }) }
+    for _ in 0..PLAYERS {
+        let p = Mac.new(Mac.player())
+        Mac.attach(engine, p)
+        Mac.connect(engine, p, Mac.mixer(engine), .Some(format))
+        s.players.push(p)
+    }
+    s
+}
+/// Starts it, also again after the headphones were pulled out, which stops it.
+priv fn wake_speaker(mut s: Speaker) -> bool needs { Mac } {
+    let .Some(q) = s.sound else { return false }
+    s.last = Mac.uptime(8)
+    if s.on && Mac.running(q.engine) != 0 { return true }
+    s.on = false
+    Mac.connect(q.engine, Mac.mixer(q.engine), Mac.output(q.engine), .None)
+    if Mac.start(q.engine, .None) == 0 { return false }
+    for p in s.players { Mac.play(p) }
+    s.on = true
+    true
+}
+priv fn play_clip(mut s: Speaker, clip: Vec<f32>, gain: f32, pan: f32, rate: f32) needs { Mac } {
+    if clip.len() < 2 || rate <= 0.0 { return }
+    let pool = Mac.pool()
+    defer Mac.pool_end(pool)
+    let .Some(q) = s.sound else { return }
+    if !wake_speaker(mut s) { return }
+    let (left, right) = (gain * (if pan > 0.0 { 1.0 - pan } else { 1.0 }), gain * (if pan < 0.0 { 1.0 + pan } else { 1.0 }))
+    let n = ((clip.len() - 1).to_f32() / rate).to_u64()
+    let b = Mac.init_buffer(Mac.alloc(Mac.buffer()), q.format, n.to_u32())
+    defer Mac.release(b)
+    Mac.set_frames(b, n.to_u32())
+    let (l, r): (Vec<f32>, Vec<f32>) = (Vec.with_capacity(n), Vec.with_capacity(n))
+    for i in 0..n {
+        let at = i.to_f32() * rate
+        let k = min(at.to_u64(), clip.len() - 2)
+        let f = at - k.to_f32()
+        let v = clip[k] * (1.0 - f) + clip[k + 1] * f
+        let (x, y) = (v * left, v * right)
+        l.push(x / (1.0 + x.abs() * 0.3))
+        r.push(y / (1.0 + y.abs() * 0.3))
+    }
+    // The buffer says where its two halves are.
+    let halves: Vec<u64> = [0, 0]
+    let _ = Mac.look_up(mut halves, Mac.channels(b), 16)
+    let _ = Mac.fill(halves[0], l, n * 4)
+    let _ = Mac.fill(halves[1], r, n * 4)
+    // The one that has played longest gives way.
+    Mac.schedule(s.players[s.next], b, .None, 2, .None)
+    s.next = (s.next + 1) % PLAYERS
+}
+/// Nothing was typed for a while: the speaker rests, and so does the computer.
+priv fn rest_speaker(mut s: Speaker) needs { Mac } { if s.on && s.sound is .Some(q) && Mac.uptime(8) > s.last + 20000000000 { Mac.pause(q.engine); s.on = false } }
+
+// Pictures
+
+/// The first picture in a file, turned the way the camera was held, no side longer than `most`. The caller lets go of it.
+priv fn load_picture(path: str, most: u32) -> Option<Obj> needs { Mac } {
+    let .Some(source) = Mac.picture_source(Mac.file_url(Mac.url(), ns(path)), .None) else { return .None }
+    defer Mac.cf_release(source)
+    let how = Mac.a_dictionary(Mac.dictionary())
+    for k in ["kCGImageSourceCreateThumbnailFromImageAlways", "kCGImageSourceCreateThumbnailWithTransform"] { Mac.put(how, Mac.int_number(Mac.number(), 1), ns(k)) }
+    Mac.put(how, Mac.int_number(Mac.number(), most.to_i32()), ns("kCGImageSourceThumbnailMaxPixelSize"))
+    Mac.picture_small(source, 0, how)
+}
+/// Its pixels as red, green, blue and how solid they are.
+priv fn pixels_of(image: Obj) -> Vec<u8> needs { Mac } {
+    let (w, h) = (Mac.picture_w(image), Mac.picture_h(image))
+    let px: Vec<u8> = Vec.zeroed_u8(w * h * 4)
+    let .Some(colours) = Mac.colours(ns("kCGColorSpaceSRGB")) else { return [] }
+    defer Mac.cf_release(colours)
+    let .Some(c) = Mac.canvas(mut px, w, h, 8, w * 4, colours, 16385) else { return [] }
+    Mac.paint(c, move MacRect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }, image)
+    Mac.cf_release(c)
+    // It painted colours that were already thinned by how solid they are.
+    for i in 0..w * h {
+        let a = px[i * 4 + 3].to_u64()
+        if a == 255 || a == 0 { continue }
+        for k in 0..3u64 { px[i * 4 + k] = min((px[i * 4 + k].to_u64() * 255 + a / 2) / a, 255).to_u8() }
+    }
+    px
+}
+
+priv fn ten_thousandths(v: f64) -> i64 { std.f64.round(v * 10000.0).to_i64() }
+/// The words of a picture, one to a line after their places in ten thousandths; an empty line ends a row.
+priv fn read_words(path: str) -> Option<str> needs { Mac } {
+    let pool = Mac.pool()
+    defer Mac.pool_end(pool)
+    let .Some(image) = load_picture(path, 4096) else { return .None }
+    defer Mac.cf_release(image)
+    let ask = Mac.new(Mac.asking())
+    defer Mac.release(ask)
+    Mac.set_level(ask, 0)
+    Mac.set_correct(ask, 1)
+    Mac.set_detect(ask, 1)
+    let all = Mac.an_array(Mac.array())
+    Mac.add(all, ask)
+    let h = Mac.init_reader(Mac.alloc(Mac.reader()), image, Mac.a_dictionary(Mac.dictionary()))
+    defer Mac.release(h)
+    if Mac.perform(h, all, .None) == 0 { return .None }
+    let .Some(rows) = Mac.results(ask) else { return .None }
+    let out = ""
+    for i in 0..Mac.count(rows) {
+        let found = Mac.best(Mac.at(rows, i), 1)
+        if Mac.count(found) == 0 { continue }
+        let one = Mac.at(found, 0)
+        let line = words_of(Mac.string(one))
+        // Places in its text are counted as the system counts letters: in halves of four bytes.
+        let at: i64 = 0
+        for w in line.split(" ") {
+            let long: i64 = 0
+            for c in w.chars() { long += if c > 0xffff { 2 } else { 1 } }
+            if long > 0 && Mac.box_of(one, move MacRange { at, n: long }, .None) is .Some(b) {
+                let r = Mac.bounds(b)
+                out.push("${ten_thousandths(r.x)} ${ten_thousandths(1.0 - r.y - r.h)} ${ten_thousandths(r.w)} ${ten_thousandths(r.h)} $w\n")
+            }
+            at += long + 1
+        }
+        out.push("\n")
+    }
+    .Some(out)
+}
+
+/// Files on a pasteboard, one to a line.
+priv fn files_on(board: Obj) -> str needs { Mac } {
+    let out = ""
+    if Mac.items(board) is .Some(all) {
+        for i in 0..Mac.count(all) {
+            if Mac.string_for(Mac.at(all, i), ns("public.file-url")) is .Some(s) && Mac.web_url(Mac.url(), s) is .Some(u) && Mac.url_path(u) is .Some(p) { let s = words_of(p); if !s.contains("\n") { out = "$out$s\n" } }
+        }
+    }
+    out
+}
+
+/// The outlines of a line of text, as in an SVG path.
+priv fn outlines(s: str, face: u32, bold: bool, italic: bool, size: f64) -> (str, f32) needs { Mac } {
+    let pool = Mac.pool()
+    defer Mac.pool_end(pool)
+    let font = if face == 0 { Mac.retain(Mac.system_font(Mac.fonts(), size, if bold { 0.3 } else { 0.0 })) }
+        else { Mac.font_named(ns(if face == 1 { if italic { "IBMPlexSerif-Italic" } else if bold { "IBMPlexSerif-SemiBold" } else { "IBMPlexSerif-Regular" } } else if bold { "IBMPlexMono-SmBld" } else { "IBMPlexMono" }), size, .None) }
+    defer Mac.cf_release(font)
+    // Those that have no slanted form of their own here.
+    let slanted: Option<Obj> = if italic && face != 1 { Mac.font_slanted(font, size, .None, 1, 1) } else { .None }
+    defer if slanted is .Some(f) { Mac.cf_release(f) }
+    let look = Mac.a_dictionary(Mac.dictionary())
+    Mac.put(look, slanted ?? font, ns("NSFont"))
+    let text = Mac.styled(0, ns(s), look)
+    defer Mac.cf_release(text)
+    let line = Mac.line_of(text)
+    defer Mac.cf_release(line)
+    let out = std.bytes.Bytes.new()
+    let runs = Mac.runs_of(line)
+    for i in 0..Mac.count(runs) {
+        let run = Mac.at(runs, i)
+        let n = Mac.run_count(run).to_u64()
+        let with = Mac.value_of(Mac.run_look(run), ns("NSFont")) ?? font
+        let glyphs: Vec<u16> = Vec.filled(n, 0u16)
+        let places: Vec<MacPoint> = Vec.filled(n, MacPoint { x: 0.0, y: 0.0 })
+        Mac.run_glyphs(run, move MacRange { at: 0, n: 0 }, mut glyphs)
+        Mac.run_places(run, move MacRange { at: 0, n: 0 }, mut places)
+        for g in 0..n {
+            let .Some(shape) = Mac.outline_of(with, glyphs[g], .None) else { continue }
+            let path = Mac.bezier(Mac.beziers(), shape)
+            Mac.cf_release(shape)
+            let points: Vec<MacPoint> = Vec.filled(3, MacPoint { x: 0.0, y: 0.0 })
+            for e in 0..Mac.elements(path) {
+                let kind = Mac.element(path, e, mut points)
+                // Move, line, curve, close, and a curve with one point between.
+                let many: u64 = if kind == 2 { 3 } else if kind == 3 { 0 } else if kind == 4 { 2 } else { 1 }
+                out.push_str(if kind == 0 { "M" } else if kind == 1 { "L" } else if kind == 2 { "C" } else if kind == 3 { "Z" } else { "Q" })
+                for k in 0..many { out.push_str("${hundredths(places[g].x + points[k].x)} ${hundredths(0.0 - places[g].y - points[k].y)} ") }
+            }
+        }
+    }
+    (std_text(out.view_of()), Mac.line_width(line, 0, 0, 0).to_f32())
+}
+priv fn hundredths(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
+
+// What comes in through the window. The system calls these; what they hear waits until the app asks.
+
+priv fn hear(what: str, s: Obj) needs { Mac } {
+    let (on, key) = (Mac.application(), Mac.selector(cz(what)))
+    let list = match Mac.kept(on, key) { .Some(l) => l, .None => { let l = Mac.an_array(Mac.array()); Mac.keep(on, key, .Some(l), 1); l } }
+    Mac.add(list, s)
+}
+priv fn next_heard(what: str) -> Option<str> needs { Mac } {
+    let .Some(list) = Mac.kept(Mac.application(), Mac.selector(cz(what))) else { return .None }
+    if Mac.count(list) == 0 { return .None }
+    let s = words_of(Mac.at(list, 0))
+    Mac.drop_at(list, 0)
+    .Some(s)
+}
+@c_fn("emaki_mac_drag") @target(os: "macos")
+pub fn mac_drag(_this: u64, _cmd: u64, _info: Obj) -> u64 { 1 }
+@c_fn("emaki_mac_drop") @target(os: "macos")
+pub fn mac_drop(this: u64, _cmd: u64, info: Obj) -> u8 {
+    provide { Mac } {
+        let files = files_on(Mac.drag_board(info))
+        if files.len() == 0 { return 0 }
+        let p = Mac.drag_at(info)
+        hear("emakiDrops", ns("${p.x.to_i64()} ${(Mac.view_bounds(Obj { raw: this }).h - p.y).to_i64()}\n$files"))
+        Mac.activate(Mac.shared_application(Mac.application()), 1)
+        1
+    }
+}
+@c_fn("emaki_mac_pinch") @target(os: "macos")
+pub fn mac_pinch(this: u64, _cmd: u64, e: Obj) {
+    provide { Mac } {
+        let p = Mac.event_at(e)
+        hear("emakiPinches", ns("${(Mac.magnification(e) * 100000.0).to_i64()} ${p.x.to_i64()} ${(Mac.view_bounds(Obj { raw: this }).h - p.y).to_i64()}"))
+    }
+}
+@c_fn("emaki_mac_opened") @target(os: "macos")
+pub fn mac_opened(_this: u64, _cmd: u64, _app: Obj, files: Obj) { provide { Mac } { for i in 0..Mac.count(files) { hear("emakiFiles", Mac.at(files, i)) } } }
+
+/// The part of the window that is drawn on.
+priv fn canvas_view() -> Option<Obj> needs { Mac } {
+    let .Some(cls) = Mac.class_named(cz("UiMetalView")) else { return .None }
+    let all = Mac.windows(Mac.shared_application(Mac.application()))
+    for i in 0..Mac.count(all) {
+        let .Some(c) = Mac.content(Mac.at(all, i)) else { continue }
+        let some = Mac.subviews(c)
+        for k in 0..Mac.count(some) { let v = Mac.at(some, k); if Mac.is_a(v, cls) != 0 { return .Some(v) } }
+    }
+    .None
+}
+
+// Other programs
+
+/// Where people have their programs. A program started from the Dock is not told.
+priv fn usual_places(home: str) -> Vec<str> { ["$home/.local/bin", "$home/bin", "/opt/homebrew/bin", "/usr/local/bin", "$home/.bun/bin", "$home/.opencode/bin", "$home/.npm-global/bin", "$home/.volta/bin", "$home/.cargo/bin", "$home/Library/pnpm", "$home/.antigravity/bin"] }
+
+/// Runs a line of the shell with nothing on the screen. It leads a group of its own, so that all of it can be stopped.
+priv fn start_shell(line: str) -> i32 needs { std.sys.Process } {
+    let c = std.sys.command("/bin/sh")
+    std.sys.arg(mut c, "-c")
+    std.sys.arg(mut c, line)
+    match move try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) {
+        .Ok(child) => match move std.sys.IoChild.detach(move child) { .Ok(pid) => pid.to_i32(), .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child); 0 } }
+        .Err(_) => 0
+    }
+}
+/// .None while it runs, then whether it ended well.
+priv fn ended(pid: i32) -> Option<bool> needs { Mac } {
+    let status: i32 = 0
+    let r = Mac.reap(pid, mut status, 1)
+    if r == 0 { .None } else { .Some(r == pid && status == 0) }
+}
+priv fn stop_group(pid: i32) needs { Mac } { if pid > 1 { try { Mac.signal(0 - pid, 9)?; () } catch { std.os.Errno { .. } => () } } }
+
+/// What a file has grown by since it was `from` long.
+priv fn rest_of(file: str, from: u64) -> Vec<u8> needs { std.sys.Fs } { if (try std.sys.Fs.stat(file)).ok() is .Some(t) { if t.len <= from { return [] } }; let all = std.sys.Fs.read(file) ?? []; if all.len() > from { all.slice(from, all.len()) } else { [] } }
+
+/// What the layer keeps between calls.
+priv struct Held {
+    speaker: Speaker = Speaker {}
+    clips: Map<u32, Vec<f32>> = Map.new()
+    picture: Vec<u8> = []
+    reading: i32 = 0
+    agent: i32 = 0
+    said: u64 = 0
+    aside: u64 = 0
+    /// How the agent ended, while the last of its words are still to be read.
+    done: Option<bool> = .None
+    film: Option<Obj> = .None
+    queue: i32 = -1
+    /// The shell that is asked where programs are.
+    asked: i32 = 0
+}
+
+priv fn mac_folder(which: u32) -> str needs { Mac, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/"
+    if which == 1 { return "$home/Documents" }
+    if which == 2 { return "$home/Library/Application Support" }
+    let b: Vec<u8> = Vec.zeroed_u8(4096)
+    if which == 0 {
+        let n = Mac.pid_path(Mac.getpid(), mut b)
+        let dir = folder_of(std_text(b[0..whole(n)]))
+        // In a bundle, what belongs to the program is beside its folder.
+        return if dir.ends_with("/Contents/MacOS") { "${dir[0..dir.len() - 6]}/Resources" } else { dir }
+    }
+    if which == 3 { if Mac.cwd(mut b) is .None { return "" } }
+    // The person's own temporary folder, whatever a sandbox has set TMPDIR to.
+    else if Mac.usual_dir(65537, mut b) == 0 { return "/tmp" }
+    let end: u64 = 0
+    while end < b.len() && b[end] != 0 { end += 1 }
+    let s = std_text(b[0..end])
+    if s.len() > 1 && s.ends_with("/") { s[0..s.len() - 1].clone() } else { s }
+}
+priv fn work_dir() -> str needs { Mac, std.sys.Env } { "${mac_folder(4)}/emaki-work-${Mac.getpid()}" }
+
+pub layer OnMac(): Native needs { Mac, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let held: Shared<Mutex<Held>> = Shared.new_mutex<Held>(Held {})
+
+    fn begin() {
+        // A file that is opened with Emaki comes in as an event, the first one before there is a window.
+        if Mac.class_named(cz("UiAppDelegate")) is .Some(c) { let _ = Mac.add_method(c, Mac.selector(cz("application:openFiles:")), Mac.on_opened().raw(), cz("v@:@@")) }
+    }
+    fn opened(mut out: [u8]) -> u64 { give(next_heard("emakiFiles") ?? "", mut out) }
+    fn pinched(mut x: f32, mut y: f32) -> f32 {
+        let by: f32 = 1.0
+        let any = false
+        while next_heard("emakiPinches") is .Some(s) {
+            let p = s.split(" ")
+            by *= 1.0 + (std.num.parse_i64(p[0]) ?? 0).to_f32() / 100000.0
+            x = (std.num.parse_i64(p[1]) ?? 0).to_f32()
+            y = (std.num.parse_i64(p[2]) ?? 0).to_f32()
+            any = true
+        }
+        if any { by } else { 0.0 }
+    }
+
+    fn sound_open() -> i32 {
+        Shared.with_mutex(held) { mut h => h.speaker = open_speaker(); let _ = wake_speaker(mut h.speaker) }
+        1
+    }
+    fn sound_close() { Shared.with_mutex(held) { mut h => if h.speaker.sound is .Some(s) { Mac.stop(s.engine) }; h.speaker = Speaker {} } }
+    fn sound_load(slot: u32, pcm: [f32]) {
+        let all: Vec<f32> = Vec.with_capacity(pcm.len())
+        for v in pcm { all.push(v) }
+        Shared.with_mutex(held) { mut h => h.clips.insert(slot, all.clone()) }
+    }
+    fn sound_play(slot: u32, gain: f32, pan: f32, rate: f32) {
+        Shared.with_mutex(held) { mut h =>
+            let clip = h.clips.lookup(slot) ?? []
+            play_clip(mut h.speaker, clip, gain, pan, rate)
+        }
+    }
+
+    fn folder(which: u32, mut out: [u8]) -> u64 { give(mac_folder(which), mut out) }
+    fn open(target: [u8]) {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let s = std_text(target)
+        let u: Option<Obj> = if s.starts_with("/") { .Some(Mac.file_url(Mac.url(), ns(s))) } else { Mac.web_url(Mac.url(), ns(s)) }
+        if u is .Some(x) { let _ = Mac.open_url(Mac.shared_workspace(Mac.workspace()), x) }
+    }
+
+    fn image_open(path: [u8], most: u32, mut w: u32, mut h: u32) -> i32 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        w = 0
+        h = 0
+        let .Some(image) = load_picture(std_text(path), most) else { return 0 }
+        defer Mac.cf_release(image)
+        let px = pixels_of(image)
+        if px.len() == 0 { return 0 }
+        w = Mac.picture_w(image).to_u32()
+        h = Mac.picture_h(image).to_u32()
+        Shared.with_mutex(held) { mut s => s.picture = px.clone() }
+        1
+    }
+    fn image_pixels(mut out: [u8]) -> i32 {
+        let px = Shared.with_mutex(held) { mut s => std.mem.take(mut s.picture) }
+        if px.len() == 0 || out.len() < px.len() { return 0 }
+        for i in 0..px.len() { out[i] = px[i] }
+        1
+    }
+
+    fn words_now(path: str, to: str) -> u8 {
+        let .Some(s) = read_words(path) else { return 1 }
+        if (try std.sys.Fs.write_atomic(to, s)).ok() is .Some(_) { 0 } else { 1 }
+    }
+    fn words_ask(path: [u8]) -> i32 {
+        // Reading takes a while, so another of us does it, and this one goes on.
+        Shared.with_mutex(held) { mut h =>
+            if h.reading != 0 { return 0 }
+            let b: Vec<u8> = Vec.zeroed_u8(4096)
+            let n = Mac.pid_path(Mac.getpid(), mut b)
+            let to = "${mac_folder(4)}/emaki-words-${Mac.getpid()}"
+            h.reading = start_shell("exec nice ${shell_word(std_text(b[0..whole(n)]))} --words ${shell_word(std_text(path))} ${shell_word(to)}")
+            if h.reading != 0 { 1 } else { 0 }
+        }
+    }
+    fn words_take(mut out: [u8], mut how: u32) -> u64 {
+        let pid = Shared.with_mutex(held) { mut h => h.reading }
+        how = 0
+        if pid == 0 { return 0 }
+        let .Some(good) = ended(pid) else { how = 1; return 0 }
+        Shared.with_mutex(held) { mut h => h.reading = 0 }
+        let to = "${mac_folder(4)}/emaki-words-${Mac.getpid()}"
+        let s = std.sys.Fs.read_text(to) ?? ""
+        let _ = (try std.sys.Fs.remove(to)).ok()
+        how = if good { 2 } else { 3 }
+        if !good { return 0 }
+        // More than fits ends with a whole line.
+        while s.len() > out.len() { let cut = min(s.len(), out.len()); while cut > 0 && s.byte(cut - 1) != '\n' { cut -= 1 }; s = s[0..cut].clone() }
+        give(s, mut out)
+    }
+
+    fn clip_picture(to: [u8], mut files: [u8]) -> u64 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let board = Mac.general(Mac.pasteboard())
+        let all = files_on(board)
+        if all.len() > 0 { let n = give(all, mut files); return if n > 0 { n | (2u64 << 56) } else { 0 } }
+        // Some programs put a picture of their text beside it; then the text is meant. A page's picture comes with its address.
+        if Mac.string_for(board, ns("public.utf8-plain-text")) is .Some(s) { if !words_of(s).trim().starts_with("http") { return 0 } }
+        let png = Mac.data_for(board, ns("public.png"))
+        if png is .None && Mac.data_for(board, ns("public.tiff")) is .Some(t) && Mac.bitmap_of(Mac.bitmap(), t) is .Some(b) { png = Mac.encoded(b, 4, Mac.a_dictionary(Mac.dictionary())) }
+        if png is .Some(d) { if Mac.write(d, ns(std_text(to)), 1) != 0 { return 1 } }
+        0
+    }
+    fn pick_picture(mut out: [u8]) -> u64 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let p = Mac.panel(Mac.open_panel())
+        if Mac.kind(Mac.kinds(), ns("public.image")) is .Some(k) { let some = Mac.an_array(Mac.array()); Mac.add(some, k); Mac.allow(p, some) }
+        Mac.set_prompt(p, ns("Add"))
+        if Mac.run_modal(p) == 1 && Mac.chosen(p) is .Some(u) && Mac.url_path(u) is .Some(s) { give(words_of(s), mut out) } else { 0 }
+    }
+    fn pick_folder(mut out: [u8]) -> u64 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let p = Mac.panel(Mac.open_panel())
+        Mac.choose_files(p, 0)
+        Mac.choose_dirs(p, 1)
+        Mac.create_dirs(p, 1)
+        Mac.set_prompt(p, ns("Choose"))
+        if Mac.run_modal(p) == 1 && Mac.chosen(p) is .Some(u) && Mac.url_path(u) is .Some(s) { give(words_of(s), mut out) } else { 0 }
+    }
+
+    fn film_open(cmd: [u8]) -> i32 { Shared.with_mutex(held) { mut h => h.film = Mac.pipe_open(cz(std_text(cmd)), cz("w")); if h.film is .Some(_) { 1 } else { 0 } } }
+    fn film_frame(px: [u8], times: u32) { Shared.with_mutex(held) { mut h => if h.film is .Some(f) { for _ in 0..times { let _ = Mac.pipe_write(px, 1, f) } } } }
+    fn film_close() { Shared.with_mutex(held) { mut h => if h.film is .Some(f) { let _ = Mac.pipe_close(f) }; h.film = .None } }
+
+    fn pid() -> u32 { Mac.getpid().to_u32() }
+    fn listen(folder: str) -> i32 {
+        let dir = Mac.open_dir(cz(folder), 0x8000)
+        let q = Mac.queue()
+        if dir < 0 || q < 0 { return -1 }
+        // Anything written into the folder, and forgotten once it was told.
+        let change: Vec<MacEvent> = [MacEvent { ident: dir.to_u64(), filter: -4, flags: 0x21, fflags: 2, data: 0, udata: 0 }]
+        let none: Vec<MacEvent> = [change[0]]
+        let _ = Mac.events(q, .Some(change), 1, mut none, 0, MacTime { s: 0, ns: 0 })
+        Shared.with_mutex(held) { mut h => h.queue = q }
+        q
+    }
+    fn called() -> i32 {
+        Shared.with_mutex(held) { mut h =>
+            rest_speaker(mut h.speaker)
+            if h.asked != 0 && ended(h.asked) is .Some(_) { h.asked = 0 }
+            if h.queue < 0 { return 0 }
+            let got: Vec<MacEvent> = Vec.filled(8, MacEvent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 })
+            if Mac.events(h.queue, .None, 0, mut got, 8, MacTime { s: 0, ns: 0 }) > 0 { 1 } else { 0 }
+        }
+    }
+    fn alive(pid: u32) -> i32 {
+        let b: Vec<u8> = Vec.zeroed_u8(4096)
+        let n = Mac.pid_path(pid.to_i32(), mut b)
+        if n > 0 { let s = std_text(b[0..n.to_u64()]); return if s.ends_with("/Emaki") || s.ends_with("/emaki") { 1 } else { 0 } }
+        // From inside a sandbox it may not be looked at, but it is there.
+        try { let _ = Mac.signal(pid.to_i32(), 0)?; 1 } catch { std.os.Errno { code } => if code == 1 { 1 } else { 0 } }
+    }
+    /// The app sees by itself that something was left for it.
+    fn ring(_pid: u32) {}
+
+    fn which(name: [u8], mut out: [u8]) -> u64 {
+        let one = std_text(name)
+        for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d.starts_with("/") && Mac.can(cz("$d/$one"), 1) == 0 && !(std.sys.Fs.exists("$d/$one/.") ?? false) { return give("$d/$one", mut out) } }
+        0
+    }
+    fn env(name: [u8], value: [u8]) { let _ = Mac.setenv(cz(std_text(name)), cz(std_text(value)), 1) }
+    fn path_first(dir: [u8]) {
+        let old = std.sys.Env.var("PATH") ?? ""
+        let all: Vec<str> = [std_text(dir)]
+        // Started from the Dock or the Finder, it is only told of the system's own programs. The person's shell knows better, but
+        // takes its time, so what it says is for the next start.
+        if old.len() == 0 || old == "/usr/bin:/bin:/usr/sbin:/sbin" {
+            let home = mac_folder(2)
+            let file = "$home/emaki/path.txt"
+            for l in split_lines(std.sys.Fs.read_text(file) ?? "") { if l.starts_with("EMAKI=/") { for d in l[6..l.len()].clone().split(":") { all.push(d.clone()) } } }
+            for d in usual_places(std.sys.Env.var("HOME") ?? "") { all.push(d.clone()) }
+            let _ = (try std.sys.Fs.make_dir_all("$home/emaki")).ok()
+            let asked = start_shell("\"$${SHELL:-/bin/zsh}\" -lic 'echo; echo \"EMAKI=$$PATH\"' > ${shell_word("$file.new")} 2>/dev/null </dev/null & P=$$!; (sleep 20; kill -9 $$P) >/dev/null 2>&1 & wait $$P; kill $$!; mv -f ${shell_word("$file.new")} ${shell_word(file)}")
+            Shared.with_mutex(held) { mut h => h.asked = asked }
+        }
+        for d in old.split(":") { all.push(d.clone()) }
+        let path: Vec<str> = []
+        for d in all { if d.len() > 0 && !path.contains(d) { path.push(d.clone()) } }
+        let _ = Mac.setenv(cz("PATH"), cz(std.text.join(path, ":")), 1)
+    }
+
+    fn agent_start(cmd: [u8], dir: [u8], say: [u8]) -> i32 {
+        Shared.with_mutex(held) { mut h =>
+            if h.agent != 0 { return 0 }
+            let work = work_dir()
+            let _ = (try std.sys.Fs.remove_tree(work)).ok()
+            if (try { std.sys.Fs.make_dir_all(work)?; std.sys.write_text("$work/in", std_text(say))? }).ok() is .None { return 0 }
+            // Its words go in from a file, never on the command line, and it ends when this program does.
+            let line = "cd ${shell_word(std_text(dir))} || exit 127\n(while kill -0 ${Mac.getpid()}; do sleep 2; done; rm -rf ${shell_word(work)}; kill -9 -$$$$) >/dev/null 2>&1 </dev/null &\n${std_text(cmd)} <${shell_word("$work/in")} >${shell_word("$work/out")} 2>${shell_word("$work/err")}"
+            h.agent = start_shell(line)
+            h.said = 0
+            h.aside = 0
+            if h.agent != 0 { 1 } else { 0 }
+        }
+    }
+    fn agent_read(mut out: [u8], mut state: u32) -> u64 {
+        Shared.with_mutex(held) { mut h =>
+            state = 2
+            if h.agent == 0 { return 0 }
+            if h.done is .None { h.done = ended(h.agent) }
+            let work = work_dir()
+            let got = rest_of("$work/out", h.said)
+            let n = min(got.len(), out.len())
+            for i in 0..n { out[i] = got[i] }
+            h.said += n
+            state = 0
+            if n == 0 {
+                let side = rest_of("$work/err", h.aside)
+                n = min(side.len(), out.len())
+                for i in 0..n { out[i] = side[i] }
+                h.aside += n
+                if n > 0 { state = 4 }
+            }
+            // It counts as at work until all it said is read. What it left running ends with it.
+            if n == 0 && h.done is .Some(good) {
+                state = if good { 1 } else { 2 }
+                stop_group(h.agent)
+                h.agent = 0
+                h.done = .None
+                let _ = (try std.sys.Fs.remove_tree(work)).ok()
+            }
+            n
+        }
+    }
+    fn agent_stop() { let pid = Shared.with_mutex(held) { mut h => h.agent }; stop_group(pid) }
+
+    fn text_path(s: [u8], face: u32, bold: u32, italic: u32, size: f32, mut out: [u8], mut width: f32) -> u64 {
+        let (path, w) = outlines(std_text(s), face, bold != 0, italic != 0, size.to_f64())
+        width = w
+        give(path, mut out)
+    }
+    fn font_file(path: [u8]) {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let _ = Mac.font_register(Mac.file_url(Mac.url(), ns(std_text(path))), 1, .None)
+    }
+
+    fn drops_begin() -> i32 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let .Some(v) = canvas_view() else { return 0 }
+        let .Some(cls) = Mac.class_named(cz("UiMetalView")) else { return 0 }
+        for q in ["draggingEntered:", "draggingUpdated:"] { let _ = Mac.add_method(cls, Mac.selector(cz(q)), Mac.on_drag().raw(), cz("Q@:@")) }
+        let _ = Mac.add_method(cls, Mac.selector(cz("performDragOperation:")), Mac.on_drop().raw(), cz("B@:@"))
+        let _ = Mac.add_method(cls, Mac.selector(cz("magnifyWithEvent:")), Mac.on_pinch().raw(), cz("v@:@"))
+        let kinds = Mac.an_array(Mac.array())
+        Mac.add(kinds, ns("public.file-url"))
+        Mac.accept(v, kinds)
+        1
+    }
+    fn drops_take(mut out: [u8], mut x: f32, mut y: f32) -> u64 {
+        let .Some(s) = next_heard("emakiDrops") else { return 0 }
+        let cut = s.find("\n") ?? 0
+        let p = s[0..cut].clone().split(" ")
+        if p.len() != 2 { return 0 }
+        x = (std.num.parse_i64(p[0]) ?? 0).to_f32()
+        y = (std.num.parse_i64(p[1]) ?? 0).to_f32()
+        give(s[cut + 1..s.len()].clone(), mut out)
+    }
+}

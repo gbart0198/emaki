@@ -1,0 +1,59 @@
+/// What the system under Emaki has to do for it, that Blood's own packages do not: sound, pictures, outlines of letters, starting
+/// agents, and how the app and its command reach each other. windows.blood and mac.blood each do all of it.
+namespace emaki
+
+pub service Native {
+    /// Before the window opens.
+    fn begin()
+    fn sound_open() -> i32
+    fn sound_close()
+    fn sound_load(slot: u32, pcm: [f32])
+    fn sound_play(slot: u32, gain: f32, pan: f32, rate: f32)
+    /// 0: the folder of this program, 1: Documents, 2: settings, 3: where it was started, 4: for passing things.
+    fn folder(which: u32, mut out: [u8]) -> u64
+    /// Opens a web page or a folder. The caller lets nothing else through.
+    fn open(target: [u8])
+    /// Opens a picture, no side longer than `most`; image_pixels hands its pixels over.
+    fn image_open(path: [u8], most: u32, mut w: u32, mut h: u32) -> i32
+    fn image_pixels(mut out: [u8]) -> i32
+    /// Reads the words in a picture, one picture at a time: 0 when another is still being read, or this one cannot be.
+    fn words_ask(path: [u8]) -> i32
+    /// `how`: 0 nothing to read, 1 still reading, 2 done, 3 it did not work.
+    fn words_take(mut out: [u8], mut how: u32) -> u64
+    /// Reads them right here, for the Mac, where Emaki starts itself once more to do that. Answers an exit status.
+    fn words_now(path: str, to: str) -> u8
+    /// A picture on the clipboard is saved as a PNG at `to` (answers 1). Copied files answer with their names and 2 in the top byte.
+    fn clip_picture(to: [u8], mut files: [u8]) -> u64
+    fn pick_picture(mut out: [u8]) -> u64
+    fn film_open(cmd: [u8]) -> i32
+    fn film_frame(px: [u8], times: u32)
+    fn film_close()
+    fn pid() -> u32
+    /// Tells when `folder` gets something new, for systems where one can wait for that; -1 where a call rings instead.
+    fn listen(folder: str) -> i32
+    fn called() -> i32
+    fn alive(pid: u32) -> i32
+    fn ring(pid: u32)
+    /// The full name of a program on the path.
+    fn which(name: [u8], mut out: [u8]) -> u64
+    fn pick_folder(mut out: [u8]) -> u64
+    fn env(name: [u8], value: [u8])
+    fn path_first(dir: [u8])
+    fn agent_start(cmd: [u8], dir: [u8], say: [u8]) -> i32
+    /// How many bytes of its answer were read; the state is 0 while it works, 1 when it ended well, 2 when it did not, and 4 is
+    /// added when the bytes are what it said on the side: its steps, or what went wrong.
+    fn agent_read(mut out: [u8], mut state: u32) -> u64
+    fn agent_stop()
+    /// The outlines of a line of text as an SVG path, its beginning on the baseline at 0,0. `face` 0 is plain, 1 serif, 2 mono.
+    fn text_path(s: [u8], face: u32, bold: u32, italic: u32, size: f32, mut out: [u8], mut width: f32) -> u64
+    fn font_file(path: [u8])
+    fn drops_begin() -> i32
+    fn drops_take(mut out: [u8], mut x: f32, mut y: f32) -> u64
+    /// A file somebody opened with Emaki while it runs, and how far two fingers moved apart and where.
+    fn opened(mut out: [u8]) -> u64
+    fn pinched(mut x: f32, mut y: f32) -> f32
+}
+
+pub fn on_mac() -> bool { std.os.target() is .MacOs }
+/// A path as the system's own programs want it.
+pub fn native_path(p: str) -> str { if std.os.target() is .Windows { p.replace("/", "\\") } else { p.clone() } }

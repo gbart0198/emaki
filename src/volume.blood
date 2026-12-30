@@ -104,7 +104,7 @@ pub fn draw_volume(mut v: ui.View<Msg>, a: App, c: Inks) {
         v.stack("slider", ui.Box { w: .Fixed(w), h: .Fixed(VOLUME_H) }) { mut v =>
             let now = a.loudness()
             let icon = if now == 0 { "\u{E74F}" } else if now < 34 { "\u{E993}" } else if now < 67 { "\u{E994}" } else { "\u{E995}" }
-            ink(mut v, icon, 26.0, round - 14.0, 20.0, ICONS, if now == 0 { c.muted } else { c.text })
+            let symbol = if now == 0 { "speaker.slash.fill" } else if now < 34 { "speaker.wave.1.fill" } else if now < 67 { "speaker.wave.2.fill" } else { "speaker.wave.3.fill" }
             let (from, to) = groove(w)
             let t = ui.clamp01(level)
             let mid = from + THUMB_W / 2.0 + t * (to - from - THUMB_W)
@@ -114,6 +114,7 @@ pub fn draw_volume(mut v: ui.View<Msg>, a: App, c: Inks) {
             let said = "$now"
             let f = ui.Font.sized(15.0, MONO)
             ink(mut v, said, w - 28.0 - v.measure_text(said, f), round - 10.5, 15.0, MONO, c.text)
+            sign(mut v, "loud", icon, symbol, 26.0, round - 14.0, 20.0, if now == 0 { c.muted } else { c.text })
             let (tw, th) = (THUMB_W * (1.0 + 0.14 * press), THUMB_H * (1.0 + 0.14 * press))
             let knob = ui.Style { bg: .Some(rgb(0xffffff).with_alpha(1.0 - 0.18 * press)), radius: th / 2.0, shadow_blur: 9.0, shadow_dy: 2.0, shadow_alpha: 0.30 }
             at(mut v, "thumb", ui.Rect.new(mid - tw / 2.0, round - th / 2.0, tw, th), knob) { mut v => v.spacer("s", .Fill, .Fill) }

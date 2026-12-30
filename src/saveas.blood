@@ -43,7 +43,9 @@ pub fn App.said_folder(a: App, dir: str) -> str {
     let d = dir.replace("\\", "/")
     let up = a.docs
     if up.len() > 0 && d.len() >= up.len() && same_file(d[0..d.floor_char_boundary(up.len())].clone(), up) && (d.len() == up.len() || d.byte(up.len()) == '/') { return "Documents${d[up.len()..d.len()]}".replace("/", " › ") }
-    d.replace("/", " › ")
+    // On a Mac the rest of what is the person's own is under "Home", beside Documents.
+    if on_mac() && up.ends_with("/Documents") { let own = up[0..up.len() - 10].clone(); if d == own || d.starts_with("$own/") { return "Home${d[own.len()..d.len()]}".replace("/", " › ") } }
+    (if d.len() > 1 && d.starts_with("/") { d[1..d.len()].clone() } else { d.clone() }).replace("/", " › ")
 }
 
 /// The title of the note itself, wherever the caret is.

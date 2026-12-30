@@ -293,6 +293,8 @@ pub fn Editor.plain_key(mut e: Editor, k: Key, shift: bool) {
         else if c == 'z' && !shift { e.mode = .Insert; e.undo_one() }
         else if c == 'y' || c == 'z' { e.mode = .Insert; e.redo_one() }
         else if c == 'f' { e.ask = .Search }
+        // The Mac's way to delete to the start of the line, or what is chosen.
+        else if c == 'u' && on_mac() { if sel is .Some(r) { e.cut(r) } else { e.cut(Stretch { a: Pos { line: was.line }, b: was }) }; e.mode = .Insert }
     } else if c == K_ESC { e.mode = .Insert }
     else if c == K_TAB && (shift || (sel is .Some(r) && r.a.line != r.b.line)) { e.shift_lines(!shift) }
     else {
@@ -350,6 +352,11 @@ priv fn Editor.insert_key(mut e: Editor, k: Key) {
             e.cut(Stretch { a: if a.line < at.line { Pos { line: at.line, col: 0 } } else { a }, b: at })
         } else if k.ch == 'u' { e.cut(Stretch { a: Pos { line: at.line, col: 0 }, b: at }) }
         else if k.ch == 'c' || k.ch == '[' { e.insert_key(Key { ch: K_ESC }) }
+        // On a Mac everything written can be taken back, searched and chosen while writing.
+        else if on_mac() && k.ch == 'z' { e.undo_one(); e.mode = .Insert }
+        else if on_mac() && k.ch == 'y' { e.redo_one(); e.mode = .Insert }
+        else if on_mac() && k.ch == 'a' { e.insert_key(Key { ch: K_ESC }); e.select_all() }
+        else if on_mac() && k.ch == 'f' { e.insert_key(Key { ch: K_ESC }); e.ask = .Search }
         else if k.ch == K_LEFT { e.cur = e.word_back(at, false) }
         else if k.ch == K_RIGHT { e.cur = e.word_next(at, false) }
         else if k.ch == K_HOME { e.cur = Pos {} }

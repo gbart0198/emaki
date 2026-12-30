@@ -29,8 +29,8 @@ pub fn list_words(which: u64) -> str { if which == 2 { "--list-models" } else if
 @derive(std.Json) pub struct CodexModels { pub models: Vec<CodexModel> }
 
 /// Of a person's settings for Codex, what is kept when it is asked from a board: the model, how long it thinks, and which of its two
-/// sandboxes it uses. Nothing else of them counts there, since tools set up in them would run outside the sandbox.
-pub fn codex_words(config: str, model: str) -> str {
+/// sandboxes it uses on Windows. Nothing else of them counts there, since tools set up in them would run outside the sandbox.
+pub fn codex_words(config: str, model: str, windows: bool) -> str {
     let (part, own, effort, box) = ("", "", "", "unelevated")
     for l in config.replace("\r", "").split("\n") {
         let t = l.trim().clone()
@@ -44,7 +44,7 @@ pub fn codex_words(config: str, model: str) -> str {
         if part == "" && key == "model" { own = val } else if part == "" && key == "model_reasoning_effort" { effort = val } else if part == "[windows]" && key == "sandbox" && val == "elevated" { box = val }
     }
     let m = if model.len() > 0 { model.clone() } else { own }
-    "-c windows.sandbox=$box${if m.len() > 0 { " -m $m" } else { "" }}${if effort.len() > 0 { " -c model_reasoning_effort=$effort" } else { "" }}"
+    "${if windows { "-c windows.sandbox=$box" } else { "" }}${if m.len() > 0 { " -m $m" } else { "" }}${if effort.len() > 0 { " -c model_reasoning_effort=$effort" } else { "" }}"
 }
 
 /// Reads the list as the harness prints it. Lines that are no model are left out.

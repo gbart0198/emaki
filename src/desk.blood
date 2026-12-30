@@ -306,7 +306,7 @@ pub fn App.keep_near(mut a: App) {
     if y < 40.0 { a.desk.y += (y - 40.0) / a.desk.zoom; a.desk.glide = true }
 }
 
-priv fn App.zoom_by(mut a: App, by: f32, x: f32, y: f32) {
+pub fn App.zoom_by(mut a: App, by: f32, x: f32, y: f32) {
     let p = a.to_board(x, y)
     a.desk.zoom = hi(lo(a.desk.zoom * by, 4.0), 0.08)
     // What is under the pointer stays there.

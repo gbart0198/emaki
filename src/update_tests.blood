@@ -18,7 +18,7 @@ test "only a newer version, and the newest of them" {
     assert newest("[${good("0.0.4")},${good("0.0.3")}]", "0.0.4", REPO) == Result<Option<Release>, str>.Ok(.None)
     let .Ok(.Some(r)) = newest("[${good("0.0.5")},${good("0.0.11")},${good("0.0.9")}]", "0.0.4", REPO) else { assert false; return }
     assert r.version == "0.0.11"
-    assert r.url == "https://github.com/gbart0198/emaki/releases/download/v0.0.11/emaki-setup-0.0.11.exe"
+    assert r.url == "https://github.com/gbart0198/emaki/releases/download/v0.0.11/${setup_name("0.0.11")}"
     assert newest("[]", "0.0.4", REPO) == Result<Option<Release>, str>.Ok(.None)
     assert newest("{\"message\":\"rate limit\"}", "0.0.4", REPO) is .Err(_)
 }

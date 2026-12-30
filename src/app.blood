@@ -8,6 +8,9 @@ pub enum Msg {
     Key { k: Key, shift: bool, alt: bool }
     Typed(str)
     Released
+    Composing(str)
+    /// Two fingers moved apart, `by` times as far.
+    Pinch { by: f32, x: f32, y: f32 }
     /// Button 0 is the left one, 1 the middle one.
     Down { x: f32, y: f32, clicks: u32, button: u8 = 0, shift: bool = false }
     /// `free` while Ctrl is held: nothing snaps.
@@ -131,6 +134,15 @@ pub struct App {
     pub page: Page = Page {}
     pub today: str = ""
     priv held: u32 = 0
+    /// It was pressed together with another.
+    priv held_chord: bool = false
+    /// Letters that are still being put together, such as an accent that waits for its letter.
+    pub composing: str = ""
+    /// Turning and pinching that has not come to a whole step yet.
+    priv turned: f32 = 0.0
+    priv spread: f32 = 1.0
+    /// Tells when a call has come in, or -1.
+    pub ear: i32 = -1
     priv dragging: bool = false
     /// Width of one cell as a part of the text size.
     pub advance: f32 = 0.6
@@ -373,7 +385,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Model => { a.ask_model(); return }
         .Modelled => { let q = a.launch.query.trim().clone(); a.use_model(q) }
         .UseModel(_) => { let id = a.model_of(c); a.use_model(id) }
-        .Vim => { a.set_vim(!a.vim); a.say(if a.vim { "Vim keys are on" } else { "Vim keys are off. Ctrl K has the commands" }) }
+        .Vim => { a.set_vim(!a.vim); a.say(if a.vim { "Vim keys are on" } else { said_here("Vim keys are off. Ctrl K has the commands") }) }
         .With(i) => { a.harness = i; a.say("${harnesses()[i].0} answers from now on") }
         .Project => a.out.push(.PickProject)
         .SeeAll => { if !a.desk.shown { a.flip() }; a.desk.picked = []; a.see_all() }
@@ -394,7 +406,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Nothing => {}
         .Everything => { a.list(.Commands); a.launch.all = true; a.refind(); return }
         .Themes => { a.list(.Commands); a.launch.query = "theme "; a.refind(); for i in 0..a.launch.found.len() { if a.is_on(a.launch.found[i].cmd) { a.launch.sel = i; break } }; return }
-        .Snap => { a.snap = !a.snap; a.say(if a.snap { "Blocks snap to each other; hold Ctrl to move freely" } else { "Blocks move freely" }) }
+        .Snap => { a.snap = !a.snap; a.say(if a.snap { said_here("Blocks snap to each other; hold Ctrl to move freely") } else { "Blocks move freely" }) }
         .Update => a.take_update()
         .Updates => { a.updates = !a.updates; a.say(if a.updates { "Emaki looks for updates once a day" } else { "Emaki looks for updates only when asked" }) }
         .Tour => { a.start_tour(); return }
@@ -512,7 +524,32 @@ priv fn App.key_mode(a: App) -> u8 {
 pub fn App.held_back(a: App) -> str {
     let s = ""
     if a.waiting.len() > 0 && a.key_mode() == 'i' { for k in a.waiting { if !k.ctrl && k.ch >= 32 && (k.ch < 0xF700 || k.ch > 0xF8FF) && k.ch != K_DEL { s = "$s${char_str(k.ch)}" } } }
-    s
+    "$s${a.composing}"
+}
+/// Where the letters go that are typed now, so that the system can show what it offers beside them.
+pub fn App.typing_spot(a: App) -> (f32, f32, f32, f32) {
+    let (x, y, row, _) = a.caret_at(if a.desk.shown { 1.0 } else { a.zoom })
+    if a.open { return (a.w / 2.0 - 200.0, a.h * 0.2, 2.0, 30.0) }
+    if a.search is .Some(_) { return (30.0, a.h - FOOT, 2.0, 24.0) }
+    if !a.desk.shown { return (a.place().text_x + x, TOP - a.scroll + y, 2.0, row) }
+    for b in a.desk.board.blocks { if a.desk.writing && b.id == a.desk.open { let z = a.desk.zoom; return ((b.x + PAD_X + x - a.desk.x) * z + a.w / 2.0, (b.y + y - a.desk.y) * z + a.h / 2.0, 2.0, row * z) } }
+    (a.w / 2.0, a.h / 2.0, 2.0, row)
+}
+/// Whether what is typed now is writing, for which the system may have accents and other scripts to offer.
+pub fn App.takes_text(a: App) -> bool { a.focused && !a.vol.on && (a.open || a.search is .Some(_) || (!(a.desk.shown && !a.desk.writing) && a.ed.typing())) }
+/// A wheel goes step by step, but fingers on a trackpad glide: only so much of it makes a step.
+priv fn App.whole_turn(mut a: App, dy: f32) -> bool {
+    if dy.abs() >= 30.0 { a.turned = 0.0; return true }
+    a.turned = if a.turned * dy < 0.0 { dy } else { a.turned + dy }
+    if a.turned.abs() < 30.0 { return false }
+    a.turned = 0.0
+    true
+}
+priv fn App.pinch(mut a: App, by: f32, x: f32, y: f32) {
+    if a.open || a.vol.on || by <= 0.0 { return }
+    if a.desk.shown { a.zoom_by(by, x, y); return }
+    a.spread *= by
+    if a.spread > 1.07 { a.resize(lo(a.zoom + 0.1, 2.0)); a.spread = 1.0 } else if a.spread < 0.935 { a.resize(hi(a.zoom - 0.1, 0.7)); a.spread = 1.0 }
 }
 
 /// A key from the person: it sounds, and then goes through their own maps.
@@ -524,6 +561,7 @@ priv fn App.key(mut a: App, k: Key, shift: bool) {
     let code = k.ch + 1
     if a.held != code {
         a.held = code
+        a.held_chord = k.ctrl
         a.out.push(.Tap(tap_of(k.ch)))
     }
     // Chords with Shift, and keys without a map, go straight on.
@@ -759,7 +797,9 @@ pub fn App.update(mut a: App, move m: Msg) {
     if m is .Down { .. } | .KeysOver { a.play_waiting(true) }
     match move m {
         .Key { k, shift, alt } => { if !alt { a.key(k, shift) } }
-        .Typed(s) => { for c in s.chars() { if c >= 32 { a.key(Key { ch: c }, false) } } }
+        .Composing(s) => { a.composing = s; a.lit = true; a.blinks = 0; a.beat += 1 }
+        .Pinch { by, x, y } => a.pinch(by, x, y)
+        .Typed(s) => { a.composing = ""; for c in s.chars() { if c >= 32 { a.key(Key { ch: c }, false) } } }
         .Released => { a.desk.space = false; if a.held != 0 { a.held = 0; a.out.push(.Tap(.Release)) } }
         .Down { x, y, clicks, button, shift } => {
             if a.vol.on { if button == 0 { a.volume_down(x, y) }; return }
@@ -811,15 +851,16 @@ pub fn App.update(mut a: App, move m: Msg) {
         }
         .Lift => { if a.vol.drag { a.vol.drag = false; a.out.push(.Settings) }; a.dragging = false; a.desk_lift() }
         .Wheel { x, dy, y, dx, ctrl, shift } => {
-            if a.vol.on { a.volume_wheel(dy); return }
+            if a.vol.on { if a.whole_turn(dy) { a.volume_wheel(dy) }; return }
             if !a.open && a.on_card(x, y) { a.agent.scroll = lo(hi(a.agent.scroll + dy, 0.0), hi(a.agent.page.h + 84.0 - a.card_high(), 0.0)); return }
             let g = a.place()
             if a.open {
+                if !a.whole_turn(dy) { return }
                 let last = less(a.launch.found.len(), SHOWN)
                 a.launch.top = if dy > 0.0 { min(last, a.launch.top + 1) } else { less(a.launch.top, 1) }
                 a.launch.sel = min(max(a.launch.sel, a.launch.top), a.launch.top + SHOWN - 1)
             } else if a.desk.shown { a.desk_wheel(x, y, dx, dy, ctrl, shift) }
-            else if ctrl { a.resize(hi(lo(a.zoom + (if dy < 0.0 { 0.1 } else { -0.1 }), 2.0), 0.7)) }
+            else if ctrl { if a.whole_turn(dy) { a.resize(hi(lo(a.zoom + (if dy < 0.0 { 0.1 } else { -0.1 }), 2.0), 0.7)) } }
             else if a.split && x >= g.page_x { a.page_scroll = lo(hi(a.page_scroll + dy, 0.0), hi(a.page.h - g.view_h * 0.6, 0.0)) }
             else { a.scroll = lo(hi(a.scroll + dy, 0.0), hi(a.text_h() - g.view_h * 0.5, 0.0)) }
         }

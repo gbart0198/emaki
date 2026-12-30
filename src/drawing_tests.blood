@@ -1,13 +1,14 @@
 namespace emaki
 
 test "words in drawings become outlines where they belong" {
-    provide { Native } {
-        let s = outlined("<svg viewBox=\"0 0 100 50\"><!-- <text>no</text> --><g font-size=\"10\" text-anchor=\"middle\"><rect width=\"9\"/><text x=\"50\" y=\"20\" fill=\"red\" transform=\"rotate(5)\">A &amp; B<tspan x=\"50\" dy=\"12\" fill=\"#fff\">below</tspan></text></g><text/></svg>")
-        assert !s.contains("<text")
-        assert s.contains("<g fill=\"red\" transform=\"rotate(5)\"><path transform=\"translate(")
-        assert s.contains("fill=\"#fff\"")
-        assert s.contains("<rect width=\"9\"/>")
-        assert s.ends_with("</svg>")
-        assert s.split("<path").len() == 3
-    }
+    if std.os.target() is .Windows { provide { Windows, OnWindows } { words_become_outlines() } } else { provide { Mac, OnMac(), std.sys.Host } { words_become_outlines() } }
+}
+priv fn words_become_outlines() needs { Native } {
+    let s = outlined("<svg viewBox=\"0 0 100 50\"><!-- <text>no</text> --><g font-size=\"10\" text-anchor=\"middle\"><rect width=\"9\"/><text x=\"50\" y=\"20\" fill=\"red\" transform=\"rotate(5)\">A &amp; B<tspan x=\"50\" dy=\"12\" fill=\"#fff\">below</tspan></text></g><text/></svg>")
+    assert !s.contains("<text")
+    assert s.contains("<g fill=\"red\" transform=\"rotate(5)\"><path transform=\"translate(")
+    assert s.contains("fill=\"#fff\"")
+    assert s.contains("<rect width=\"9\"/>")
+    assert s.ends_with("</svg>")
+    assert s.split("<path").len() == 3
 }

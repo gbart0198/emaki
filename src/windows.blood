@@ -1,0 +1,74 @@
+/// Emaki on Windows. What it does there is in native/emaki_win.c and native/emaki_words.c; this hands it over.
+namespace emaki
+
+@target(os: "windows")
+pub extern service Windows {
+    fn sound_open() -> i32 = "emaki_sound_open"
+    fn sound_close() = "emaki_sound_close"
+    fn sound_load(slot: u32, pcm: [f32]) = "emaki_sound_load"
+    fn sound_play(slot: u32, gain: f32, pan: f32, rate: f32) = "emaki_sound_play"
+    fn folder(which: u32, mut out: [u8]) -> u64 = "emaki_folder"
+    fn open(target: [u8]) = "emaki_open"
+    fn image_open(path: [u8], most: u32, mut w: u32, mut h: u32) -> i32 = "emaki_image_open"
+    fn image_pixels(mut out: [u8]) -> i32 = "emaki_image_pixels"
+    fn words_ask(path: [u8]) -> i32 = "emaki_words_ask"
+    fn words_take(mut out: [u8], mut how: u32) -> u64 = "emaki_words_take"
+    fn clip_picture(to: [u8], mut files: [u8]) -> u64 = "emaki_clip_picture"
+    fn pick_picture(mut out: [u8]) -> u64 = "emaki_pick_picture"
+    fn film_open(cmd: [u8]) -> i32 = "emaki_film_open"
+    fn film_frame(px: [u8], times: u32) = "emaki_film_frame"
+    fn film_close() = "emaki_film_close"
+    fn pid() -> u32 = "emaki_pid"
+    fn called() -> i32 = "emaki_called"
+    fn alive(pid: u32) -> i32 = "emaki_alive"
+    fn ring(pid: u32) = "emaki_ring"
+    fn which(name: [u8], mut out: [u8]) -> u64 = "emaki_which"
+    fn pick_folder(mut out: [u8]) -> u64 = "emaki_pick_folder"
+    fn env(name: [u8], value: [u8]) = "emaki_env"
+    fn path_first(dir: [u8]) = "emaki_path_first"
+    fn agent_start(cmd: [u8], dir: [u8], say: [u8]) -> i32 = "emaki_agent_start"
+    fn agent_read(mut out: [u8], mut state: u32) -> u64 = "emaki_agent_read"
+    fn agent_stop() = "emaki_agent_stop"
+    fn text_path(s: [u8], face: u32, bold: u32, italic: u32, size: f32, mut out: [u8], mut width: f32) -> u64 = "emaki_text_path"
+    fn font_file(path: [u8]) = "emaki_font_file"
+    fn drops_begin() -> i32 = "emaki_drops_begin"
+    fn drops_take(mut out: [u8], mut x: f32, mut y: f32) -> u64 = "emaki_drops_take"
+}
+
+pub layer OnWindows: Native needs { Windows } {
+    fn begin() {}
+    fn words_now(_path: str, _to: str) -> u8 { 1 }
+    fn listen(_folder: str) -> i32 { -1 }
+    fn opened(mut _out: [u8]) -> u64 { 0 }
+    fn pinched(mut _x: f32, mut _y: f32) -> f32 { 0.0 }
+    fn sound_open() -> i32 { Windows.sound_open() }
+    fn sound_close() { Windows.sound_close() }
+    fn sound_load(slot: u32, pcm: [f32]) { Windows.sound_load(slot, pcm) }
+    fn sound_play(slot: u32, gain: f32, pan: f32, rate: f32) { Windows.sound_play(slot, gain, pan, rate) }
+    fn folder(which: u32, mut out: [u8]) -> u64 { Windows.folder(which, mut out) }
+    fn open(target: [u8]) { Windows.open(target) }
+    fn image_open(path: [u8], most: u32, mut w: u32, mut h: u32) -> i32 { Windows.image_open(path, most, mut w, mut h) }
+    fn image_pixels(mut out: [u8]) -> i32 { Windows.image_pixels(mut out) }
+    fn words_ask(path: [u8]) -> i32 { Windows.words_ask(path) }
+    fn words_take(mut out: [u8], mut how: u32) -> u64 { Windows.words_take(mut out, mut how) }
+    fn clip_picture(to: [u8], mut files: [u8]) -> u64 { Windows.clip_picture(to, mut files) }
+    fn pick_picture(mut out: [u8]) -> u64 { Windows.pick_picture(mut out) }
+    fn film_open(cmd: [u8]) -> i32 { Windows.film_open(cmd) }
+    fn film_frame(px: [u8], times: u32) { Windows.film_frame(px, times) }
+    fn film_close() { Windows.film_close() }
+    fn pid() -> u32 { Windows.pid() }
+    fn called() -> i32 { Windows.called() }
+    fn alive(pid: u32) -> i32 { Windows.alive(pid) }
+    fn ring(pid: u32) { Windows.ring(pid) }
+    fn which(name: [u8], mut out: [u8]) -> u64 { Windows.which(name, mut out) }
+    fn pick_folder(mut out: [u8]) -> u64 { Windows.pick_folder(mut out) }
+    fn env(name: [u8], value: [u8]) { Windows.env(name, value) }
+    fn path_first(dir: [u8]) { Windows.path_first(dir) }
+    fn agent_start(cmd: [u8], dir: [u8], say: [u8]) -> i32 { Windows.agent_start(cmd, dir, say) }
+    fn agent_read(mut out: [u8], mut state: u32) -> u64 { Windows.agent_read(mut out, mut state) }
+    fn agent_stop() { Windows.agent_stop() }
+    fn text_path(s: [u8], face: u32, bold: u32, italic: u32, size: f32, mut out: [u8], mut width: f32) -> u64 { Windows.text_path(s, face, bold, italic, size, mut out, mut width) }
+    fn font_file(path: [u8]) { Windows.font_file(path) }
+    fn drops_begin() -> i32 { Windows.drops_begin() }
+    fn drops_take(mut out: [u8], mut x: f32, mut y: f32) -> u64 { Windows.drops_take(mut out, mut x, mut y) }
+}
