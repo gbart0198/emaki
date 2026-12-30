@@ -11,7 +11,7 @@ move 500 700,486
 down
 path 900 700,486 860,462 1080,462 1240,486 1262,552 1230,622 1040,642 800,640 676,612 664,540 706,484
 up
-keys v
+keys 1
 move 400 640,330
 wait 300
 say ask from the board, in your own words

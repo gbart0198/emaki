@@ -34,7 +34,9 @@ pub enum Out { Tap(Tap), PickPicture, PickProject, Ask { words: str, about: Vec<
 
 pub struct Launch { pub list: List = .Commands, pub query: str = "", pub sel: u64 = 0, pub top: u64 = 0, pub found: Vec<Entry> = [],
     /// The words in the field are chosen as a whole: the next letter takes their place.
-    pub whole: bool = false }
+    pub whole: bool = false
+    /// Every command shows, also before anything is typed.
+    pub all: bool = false }
 
 pub struct App {
     pub ed: Editor
@@ -46,7 +48,7 @@ pub struct App {
     pub zoom: f32 = 1.0
     /// Which of `sounds()`: 0 is none.
     pub sound: u64 = 1
-    /// The one Ctrl M goes back to.
+    /// The one `:sound` goes back to.
     pub sound_was: u64 = 1
     /// 1 to 5.
     pub volume: u64 = 3
@@ -290,7 +292,7 @@ pub fn App.list(mut a: App, list: List) {
     // The sound there is now is the one to start from.
     if list is .Sounds { a.launch.sel = a.sound }
 }
-pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => find_commands(a.launch.query), .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), .Saving => a.save_rows(), _ => [] }
+pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands => if a.launch.query.trim().len() == 0 && !a.launch.all { a.short_list() } else { find_commands(a.launch.query) }, .Notes => find_notes(a.notes, a.launch.query), .Sounds => find_sounds(a.launch.query), .Harness => find_harness(a.harness_there, a.launch.query), .Binds => a.keys.find_binds(a.launch.query), .Saving => a.save_rows(), _ => [] }
     for e in mut a.launch.found { if e.cmd is .Update { let t = a.renew.title(); if t != e.title { e.title = t; e.hits = [] } } }
     let q = a.launch.query.trim().clone()
     let who = harnesses()[a.harness].0.clone()
@@ -305,6 +307,33 @@ pub fn App.refind(mut a: App) { a.launch.found = match a.launch.list { .Commands
         .Commands => { if typed_name(q) is .Some(n) { let all: Vec<Entry> = [Entry { cmd: .SaveTyped, title: "Save as $n.md" }]; for e in a.launch.found { all.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone(), hits: e.hits.clone() }) }; a.launch.found = all } else if q.contains(" ") { a.launch.found.push(Entry { cmd: .AskAt, title: "Ask $who: $q", hint: about }) } }
         _ => {}
     } }
+
+/// Whether a command is of use here and now, so that it shows before anything is typed. The others are found by typing.
+priv fn App.offers(a: App, c: Cmd) -> bool {
+    let page = !a.desk.shown
+    match c {
+        .NewNote | .OpenNote | .Board | .Picture | .Ask | .Sounds | .Keybinds | .Save | .SaveAs | .CopyAll | .Folder | .Delete | .Quit => true
+        .Preview | .Focus => page
+        .Task | .Date => page || a.desk.writing
+        .Tidy | .Snap | .SeeAll | .Scale => !page
+        .Name => !page && a.desk.picked.len() == 1
+        .StopAgent => a.agent.on
+        .Accept => { for b in a.desk.board.blocks { if b.by.len() > 0 { return true } }; for r in a.desk.board.arrows { if r.by.len() > 0 { return true } }; false }
+        .KeepAnswer => a.answered()
+        _ => false
+    }
+}
+/// What the launcher starts with: what is of use here, and the way to the rest.
+priv fn App.short_list(a: App) -> Vec<Entry> {
+    let all = find_commands("")
+    let out: Vec<Entry> = []
+    for e in all {
+        if e.cmd is .Sounds { out.push(Entry { cmd: .Themes, title: "Choose theme…" }) }
+        if a.offers(e.cmd) { out.push(Entry { cmd: e.cmd, title: e.title.clone(), hint: e.hint.clone() }) }
+    }
+    out.push(Entry { cmd: .Everything, title: "Show all ${all.len()} commands…" })
+    out
+}
 
 pub fn App.run(mut a: App, c: Cmd) {
     match c {
@@ -338,9 +367,12 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Dusk => a.theme = .Dusk
         .Paper => a.theme = .Paper
         .Night => a.theme = .Night
-        .Bigger => a.resize(lo(a.zoom + 0.1, 2.0))
-        .Smaller => a.resize(hi(a.zoom - 0.1, 0.7))
+        // What is looked at: the board, or the text of the page.
+        .Bigger => { if a.desk.shown { a.zoom_middle(1.25) } else { a.resize(lo(a.zoom + 0.1, 2.0)) } }
+        .Smaller => { if a.desk.shown { a.zoom_middle(0.8) } else { a.resize(hi(a.zoom - 0.1, 0.7)) } }
         .Nothing => {}
+        .Everything => { a.list(.Commands); a.launch.all = true; a.refind(); return }
+        .Themes => { a.list(.Commands); a.launch.query = "theme "; a.refind(); for i in 0..a.launch.found.len() { if a.is_on(a.launch.found[i].cmd) { a.launch.sel = i; break } }; return }
         .Snap => { a.snap = !a.snap; a.say(if a.snap { "Blocks snap to each other; hold Ctrl to move freely" } else { "Blocks move freely" }) }
         .Update => a.take_update()
         .Updates => { a.updates = !a.updates; a.say(if a.updates { "Emaki looks for updates once a day" } else { "Emaki looks for updates only when asked" }) }
@@ -430,8 +462,8 @@ priv fn shortcut(k: Key, shift: bool) -> Option<Cmd> {
     if k.ch == 0xF70B { return .Some(.FullScreen) }
     if !k.ctrl { return .None }
     let c = k.ch
-    if c == 'n' { .Some(.NewNote) } else if c == ' ' { .Some(.Board) } else if c == 'g' { .Some(.Tidy) } else if c == 'j' { .Some(.Ask) } else if c == 'p' && !shift { .Some(.OpenNote) } else if c == 'e' || c == '\\' { .Some(.Preview) }
-    else if c == '.' { .Some(.Focus) } else if c == 'm' { .Some(.Sound) } else if c == 's' { .Some(if shift { .SaveAs } else { .Save }) } else if c == 'q' { .Some(.Quit) }
+    if c == 'n' { .Some(.NewNote) } else if c == ' ' { .Some(.Board) } else if c == 'j' { .Some(.Ask) } else if c == 'p' && !shift { .Some(.OpenNote) } else if c == 'e' { .Some(.Preview) }
+    else if c == '.' { .Some(.Focus) } else if c == 's' { .Some(if shift { .SaveAs } else { .Save }) } else if c == 'q' { .Some(.Quit) }
     else if c == '=' || c == '+' { .Some(.Bigger) } else if c == '-' { .Some(.Smaller) } else if c == K_ENTER { .Some(.Task) } else { .None }
 }
 

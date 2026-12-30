@@ -309,6 +309,9 @@ priv fn App.zoom_by(mut a: App, by: f32, x: f32, y: f32) {
     a.desk.y = p.1 - (y - a.h / 2.0) / a.desk.zoom
 }
 
+/// Closer or further away, the middle of the window staying where it is.
+pub fn App.zoom_middle(mut a: App, by: f32) { a.zoom_by(by, a.w / 2.0, a.h / 2.0); a.desk.glide = true }
+
 pub fn App.take_tool(mut a: App, t: Tool) { a.stop_writing(); a.desk.tool = t; a.desk.inked = 0; if !(t is .Pick) { a.desk.picked = [] } }
 priv fn App.take_color(mut a: App, c: u64) {
     if a.desk.tool is .Highlighter { a.desk.light = c } else { a.desk.color = c }
@@ -396,20 +399,18 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
     }
     if c == ' ' { a.desk.space = true; return }
     if c == K_ESC { if a.desk.tool is .Pick { a.desk.picked = [] } else { a.take_tool(.Pick) } }
-    else if c == '1' || c == 'v' { a.take_tool(.Pick) }
-    else if c == '2' || c == 't' { a.take_tool(.Write) }
-    else if c == '3' || c == 'm' { a.take_tool(.Marker) }
-    else if c == '4' || c == 'n' { a.take_tool(.Highlighter) }
-    else if c == '5' || c == 'e' { a.take_tool(.Eraser) }
-    else if c == '6' || c == 'a' { a.take_tool(.Connect) }
-    else if c == '7' || c == 'p' { a.take_tool(.Hand) }
+    else if c == '1' { a.take_tool(.Pick) }
+    else if c == '2' { a.take_tool(.Write) }
+    else if c == '3' { a.take_tool(.Marker) }
+    else if c == '4' { a.take_tool(.Highlighter) }
+    else if c == '5' { a.take_tool(.Eraser) }
+    else if c == '6' { a.take_tool(.Connect) }
+    else if c == '7' { a.take_tool(.Hand) }
     else if c == 'r' { a.start_naming() }
     else if c == 'c' { a.take_color(((if a.desk.tool is .Highlighter { a.desk.light } else { a.desk.color }) + 1) % COLORS) }
     else if c == 'x' || c == K_DEL || c == K_BS { a.drop_picked() }
     else if c == 'u' { a.board_undo(true) }
     else if c == '0' { a.see_everything() } else if c == 'z' { a.see_all() }
-    else if c == '+' || c == '=' { a.zoom_by(1.25, a.w / 2.0, a.h / 2.0); a.desk.glide = true }
-    else if c == '-' { a.zoom_by(0.8, a.w / 2.0, a.h / 2.0); a.desk.glide = true }
     else if c == ':' { a.start_launch(true) }
     else if c == 'h' { a.step_pick(-1.0, 0.0) } else if c == 'l' { a.step_pick(1.0, 0.0) }
     else if c == 'k' { a.step_pick(0.0, -1.0) } else if c == 'j' { a.step_pick(0.0, 1.0) }

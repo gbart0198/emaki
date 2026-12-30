@@ -339,8 +339,11 @@ pub fn draw_bar(mut v: ui.View<Msg>, a: App, c: Inks, away: f32) {
         block(mut v, 6.0 + mark * cell + (cell - 36.0) / 2.0, 6.0, 36.0, 36.0, c.accent.with_alpha(0.22), 18.0)
         // Pointer, letters, marker, highlighter, eraser, arrow, hand, picture, as Windows draws them.
         let icons = ["\u{E8B0}", "\u{E8D2}", "\u{E70F}", "\u{E7E6}", "\u{E75C}", "\u{E72A}", "\u{E7C2}", "\u{EB9F}"]
+        let keys = a.keys.binds(.Some('b'))
         for i in 0..TOOLS + 1 {
             let col = if i == tool { c.text } else { c.muted }
+            // The key that takes it, the person's own first; longer ones stand in the hint.
+            for k in keys { if i < TOOLS && k.cmd == Cmd.UseTool(i) { if k.keys.len() == 1 { ink(mut v, k.keys, 6.0 + (i.to_f32() + 0.5) * cell + 8.0, 28.0, 9.5, MONO, col) }; break } }
             ink(mut v, icons[i], 6.0 + (i.to_f32() + 0.5) * cell - 9.0, 13.5, 18.0, ICONS, col)
         }
         block(mut v, 6.0 + cell * 8.0 - 0.5, 14.0, 1.0, 20.0, c.text.with_alpha(0.12), 0.0)

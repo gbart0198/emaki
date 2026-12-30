@@ -2,6 +2,6 @@
 02|900|<drop film/pictures/bridge-0.jpg 200 120>
 03|900|<drop film/pictures/rain-0.jpg 900 160>
 04|900|<drop film/pictures/snow-0.jpg 900 560>
-05|300|<c-g>
+05|300|:tidy<cr>
 06|500|
 07|900|
