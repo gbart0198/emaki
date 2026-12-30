@@ -130,7 +130,7 @@ the keys of that mode, or on a button of the board's bar for its key. The tools 
 blood test src/
 sh build.sh                     # the app and the emaki command, into dist/
 sh release.sh                   # setup and zip in release/ (needs Inno Setup 6), signed when SIGN_CERT names a certificate
-git push origin v0.0.7          # a tag makes a release on GitHub; it says what is in notes/v0.0.7.md
+git push origin v0.0.8          # a tag makes a release on GitHub; it says what is in notes/v0.0.8.md
 "dist/Emaki.exe" --shots shots/script.txt shots/out   # plays keys without a window and takes pictures
 ```
 
@@ -169,4 +169,4 @@ Emaki is applying for free code signing by [SignPath.io](https://about.signpath.
 or the person installing or operating it. Emaki has no account and no statistics. The installed
 app asks GitHub once a day whether there is a newer version; that request holds no more than any visit to a web page, your notes
 are never part of it, and `:updates` turns it off. A new version is only fetched when you say so. When you ask an agent (Ctrl J), Emaki starts the agent program you chose and installed yourself, which reads the board and sends what it needs to its own
-AI provider under that provider's terms.
+AI provider under that provider's terms. `:model` starts that program too, to ask which models it has; nothing of your notes goes with that.

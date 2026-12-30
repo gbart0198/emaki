@@ -2,7 +2,7 @@
 namespace emaki
 
 /// The same as in package.blood; build.sh makes sure of it.
-pub const VERSION: str = "0.0.7"
+pub const VERSION: str = "0.0.8"
 
 pub fn guide() -> str {
     """
