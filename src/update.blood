@@ -1,5 +1,5 @@
 /// New versions: asking GitHub for the newest release of this repository, and putting it in. The system's own curl does the talking, so
-/// it is the system that checks who is at the other end. What was fetched has to be the setup of a newer version, from its exact
+/// it is the system that checks who is at the other end. What was fetched has to be the setup (on a Mac the app, zipped) of a newer version, from its exact
 /// address, and as GitHub describes it to the last bit. Nothing is fetched or run until the person says so; the app only looks.
 namespace emaki
 
@@ -48,7 +48,7 @@ pub fn newer(a: str, b: str) -> bool {
     let (Some(x), Some(y)) = (version_of(a), version_of(b)) else { return false }
     x.0 > y.0 || (x.0 == y.0 && (x.1 > y.1 || (x.1 == y.1 && x.2 > y.2)))
 }
-/// A Mac has no setup: what is offered there is the page to get it from.
+/// A Mac has no setup: what is fetched there is the app itself, which takes the place of this one.
 pub fn setup_name(version: str) -> str { if on_mac() { "Emaki-$version-mac.zip" } else { "emaki-setup-$version.exe" } }
 
 /// The newest version in GitHub's list that is newer than `mine`. Alphas count: so far there is nothing else.
@@ -94,6 +94,55 @@ pub fn fetch_command(url: str, to: str, most: u64, seconds: u64) -> std.sys.Comm
 }
 pub fn list_url() -> str { "https://api.github.com/repos/$REPO/releases?per_page=15" }
 pub fn page_url() -> str { "https://github.com/$REPO/releases" }
+
+/// The app that `here`, its folder of things, is in, if it is one that may put a newer one in its place: only from Applications,
+/// so not one that was started from a disk image or a build. Nothing otherwise.
+pub fn app_of(here: str) -> str {
+    if !here.ends_with("/Contents/Resources") { return "" }
+    let app = here[0..here.len() - 19].clone()
+    if app.ends_with(".app") && folder_of(app).ends_with("/Applications") { app } else { "" }
+}
+/// Where the new app waits, and the old one until the new one runs: beside it, so that taking its place is only a change of names.
+/// One update at a time has it, and nobody else can write there.
+pub fn stage_of(app: str) -> str { "${folder_of(app)}/.${name_of(app)}-update" }
+/// Lines for the shell that unpack `zip` there. They fail unless it is whole, Emaki, and `version`, and change nothing else. They end
+/// with 3 where this person may not change the app, and with 4 while another window does the same.
+pub fn unpack_lines(zip: str, app: str, version: str) -> str {
+    let stage = shell_word(stage_of(app))
+    let ask = "plutil -extract"
+    std.text.join([
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin; umask 022; S=$stage",
+        "[ -w ${shell_word(folder_of(app))} ] && [ -O ${shell_word(app)} ] || exit 3",
+        // What an update left behind that was cut off. We run from the app, so nobody needs the old one in there.
+        "[ -z \"$$(find \"$$S\" -maxdepth 0 -mmin +10 2>/dev/null)\" ] || rm -rf \"$$S\"",
+        "mkdir -m 700 \"$$S\" || exit 4",
+        "trap 'rm -rf \"$$S\"' EXIT",
+        "ditto -x -k ${shell_word(zip)} \"$$S/new\" || exit 1",
+        "N=\"$$S/new/Emaki.app\"; [ -d \"$$N\" ] && [ ! -L \"$$N\" ] || exit 1",
+        "[ \"$$($ask CFBundleIdentifier raw \"$$N/Contents/Info.plist\")\" = $BUNDLE ] || exit 1",
+        "[ \"$$($ask CFBundleShortVersionString raw \"$$N/Contents/Info.plist\")\" = ${shell_word(version)} ] || exit 1",
+        "codesign --verify --deep --strict \"$$N\" || exit 1",
+        "trap - EXIT"
+    ], "\n")
+}
+/// Lines that wait until `pid` has ended, put the new app in the place of the old one and open `note` with it. The new one says that it
+/// runs by leaving a file; if it neither does nor is there, the old one comes back.
+pub fn swap_lines(zip: str, app: str, note: str, pid: u32) -> str {
+    let open = "open -n \"$$A\"${if note.len() > 0 { " --args ${shell_word(note)}" } else { "" }}"
+    std.text.join([
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin; S=${shell_word(stage_of(app))}; A=${shell_word(app)}; n=0",
+        "rm -rf ${shell_word(folder_of(zip))}",
+        "while kill -0 $pid; do n=$$((n + 1)); [ $$n -gt 300 ] && { rm -rf \"$$S\"; exit 1; }; sleep 0.1; done",
+        "mv \"$$A\" \"$$S/old\" || { rm -rf \"$$S\"; $open; exit 1; }",
+        "runs() { n=0; while [ $$n -lt 20 ]; do [ -e \"$$S/runs\" ] && return 0; sleep 0.5; n=$$((n + 1)); done; ps -axo comm= | grep -Fxq \"$$A/Contents/MacOS/Emaki\"; }",
+        "if mv \"$$S/new/Emaki.app\" \"$$A\" && $open && runs; then rm -rf \"$$S\"; exit 0; fi",
+        "[ ! -e \"$$A\" ] || mv \"$$A\" \"$$S/bad\"",
+        // The old one is only given up once it is back.
+        "mv \"$$S/old\" \"$$A\" && rm -rf \"$$S\"",
+        open
+    ], "\n")
+}
+const BUNDLE: str = "io.github.gbart0198.emaki"
 
 /// What is remembered between starts: when somebody last looked, which version was waved away, and which one is going in.
 @derive(std.Json) pub struct Remembered { pub looked: i64 = 0, pub ignored: str = "", pub going: str = "" }

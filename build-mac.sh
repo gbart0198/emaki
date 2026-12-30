@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds dist/Emaki.app for this Mac, with the emaki command inside it. `sh build-mac.sh install` puts the app into Applications
-# and the command into ~/.local/bin; `sh build-mac.sh release` packs release/Emaki-VERSION-mac.zip. SIGN_ID names an identity of
+# and the command into ~/.local/bin; `sh build-mac.sh release` makes the disk image and the zip in release/. SIGN_ID names an identity of
 # the keychain; without one the app is signed for this Mac alone.
 set -e
 cd "$(dirname "$0")"
@@ -37,6 +37,15 @@ install)
   mkdir -p "$HOME/.local/bin"; ln -sf /Applications/Emaki.app/Contents/Resources/bin/emaki "$HOME/.local/bin/emaki"
   echo "/Applications/Emaki.app and ~/.local/bin/emaki";;
 release)
-  mkdir -p release; rm -f "release/Emaki-$V-mac.zip"; ditto -c -k --keepParent "$A" "release/Emaki-$V-mac.zip"
-  (cd release && shasum -a 256 "Emaki-$V-mac.zip" | tee "Emaki-$V-mac.zip.sha256");;
+  # The image is what people open; the zip is what the app updates itself with. Without a certificate the names say nothing of it, as
+  # the app looks for them: the text of the release does.
+  mkdir -p release; Z=Emaki-$V-mac.zip; D=Emaki-$V-mac.dmg; T=$(mktemp -d); chmod 755 "$T"; rm -f "release/$Z" "release/$D"
+  ditto -c -k --keepParent "$A" "release/$Z"
+  ditto "$A" "$T/Emaki.app"; ln -s /Applications "$T/Applications"
+  # Where things lie in its window, and what is behind them; installer/dmg/make.py made both.
+  cp installer/dmg/back.tiff "$T/.background.tiff"; cp installer/dmg/DS_Store "$T/.DS_Store"
+  hdiutil create -quiet -volname Emaki -srcfolder "$T" -fs HFS+ -format UDZO -imagekey zlib-level=9 "release/$D"
+  rm -rf "$T"; [ -z "$SIGN_ID" ] || codesign --sign "$SIGN_ID" "release/$D"
+  hdiutil verify -quiet "release/$D"
+  (cd release && for f in "$Z" "$D"; do shasum -a 256 "$f" | tee "$f.sha256"; done);;
 esac

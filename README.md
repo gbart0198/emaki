@@ -4,7 +4,7 @@
 
 **[Watch the trailer with sound](film/trailer.mp4)** (69 seconds): how do you get past a guard who sees the whole bridge?
 
-> **Emaki is in alpha and still being developed**, for Windows and, built from source, for the Mac. Things may change or break, so keep copies of notes that matter. Found a bug or
+> **Emaki is in alpha and still being developed**, for Windows and the Mac. Things may change or break, so keep copies of notes that matter. Found a bug or
 > have an idea? Feel free to [open an issue](https://github.com/gbart0198/emaki/issues), or fork it and make a pull request; [Working on it](#working-on-it) says how to build it.
 
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
@@ -19,11 +19,13 @@ of about 700 lines, in [`native/`](native). GitHub does not know Blood yet, so i
 
 **[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it:
 *More info*, then *Run anyway*. It needs Windows 10 (1809 or newer) or 11 and a 64-bit processor with AVX2 (most since about 2013).
-On a Mac (Apple silicon, macOS 15 or newer) `sh build-mac.sh install` [builds it](#working-on-it) and puts it into Applications.
+On a Mac (Apple silicon, macOS 15 or newer) open the **dmg** and drag Emaki into Applications. It has no Apple Developer ID: macOS refuses it the
+first time, and *Open Anyway* in System Settings, Privacy & Security lets it in. `sh build-mac.sh install` [builds it](#working-on-it) instead.
 
 **emaki-setup** installs it for you alone, without admin rights; the zip runs from wherever you unpack it. Give it a file to open one: `Emaki.exe some.md`.
 
 The installed Emaki looks for a new version once a day and offers it in the corner; **Update and restart** does the rest and opens your note again.
+On a Mac that is the Emaki in Applications; without a Developer ID macOS may ask again after an update whether it may use your Documents.
 `:update` looks at once, `:updates` turns the daily look off.
 
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing. The first Ctrl S asks for a name and a folder;
@@ -94,7 +96,7 @@ it out), `:stop` stops the agent.
 **With your files:** `:project` chooses a folder that agents asked from this note work in and may change. Emaki remembers it for each note; it does not
 open the folder or show what is in it. Without one, an agent changes only the board.
 
-**From your harness:** the setup can put the `emaki` command on your PATH (from the zip, add its `bin` folder; from a build, `dist/bin`; on a Mac the build puts it into `~/.local/bin`). Give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
+**From your harness:** the setup can put the `emaki` command on your PATH (from the zip, add its `bin` folder; from a build, `dist/bin`; on a Mac `ln -s /Applications/Emaki.app/Contents/Resources/bin/emaki ~/.local/bin/`). Give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
 `emaki guide`). Then "look at my board" means the one you have open.
 
 ```sh

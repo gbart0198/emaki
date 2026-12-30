@@ -340,7 +340,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
     if !trial && args.len() == 0 && !a.toured {
         if !(std.sys.Fs.exists(conf) ?? true) && read_notes(dir, []).len() > 0 { a.toured = true } else { a.start_tour() }
     }
-    if !trial && args.len() > 0 { let p = args[0].replace("\\", "/"); load(mut a, if p.len() > 1 && (p.byte(1) == ':' || p.byte(0) == '/') { p } else if p.len() > 0 { "${folder(3)}/$p" } else { "" }, mut disk) }
+    if !trial && args.len() > 0 { let p = if on_mac() { args[0].clone() } else { args[0].replace("\\", "/") }; load(mut a, if p.len() > 1 && (p.byte(1) == ':' || p.byte(0) == '/') { p } else if p.len() > 0 { "${folder(3)}/$p" } else { "" }, mut disk) }
     let speaker = if trial { false } else { Native.sound_open() != 0 }
     let loaded: Vec<u64> = []
     defer Native.sound_close()
@@ -393,8 +393,8 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
         let _ = (try std.sys.Fs.make_dir_all(calls)).ok()
         a.ear = Native.listen(calls)
     }
-    // Updates. A copy the installer put there has its uninstaller beside it.
-    a.renew.installed = !trial && (std.sys.Fs.exists("$here/unins000.exe") ?? false)
+    // Updates. A copy the installer put there has its uninstaller beside it; on a Mac it is the one in Applications.
+    a.renew.installed = !trial && (if on_mac() { app_of(here).len() > 0 } else { std.sys.Fs.exists("$here/unins000.exe") ?? false })
     let fetching: Option<std.sys.IoChild> = .None
     let fetch_to = ""
     // A harness that is asked for its models, and those that have answered since the start.
@@ -669,7 +669,11 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             if spot != writing_at { writing_at = spot; let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_ime_cursor(spot) } }
         }
         if !trial {
-            if !listening { listening = Native.drops_begin() != 0 }
+            if !listening {
+                listening = Native.drops_begin() != 0
+                // The window is there. An update that brought us here waits to hear that.
+                if listening && on_mac() { let stage = stage_of(app_of(here)); if app_of(here).len() > 0 && (std.sys.Fs.exists("$stage/old") ?? false) { let _ = (try std.sys.write_text("$stage/runs", "")).ok() } }
+            }
             let names: Vec<u8> = Vec.zeroed_u8(65536)
             let (x, y) = (0.0f32, 0.0f32)
             // What is opened waits while another note is on its way.
@@ -743,6 +747,12 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                 remember_update(home, Remembered { going: f.version.clone(), ..u })
                 // Compared at the last moment, right before it runs.
                 if !is_setup(std.sys.Fs.read(fetch_to) ?? [], f) { remember_update(home, Remembered { going: "", ..remembered(home) }); a.update_failed("What came is not what GitHub described, so it was thrown away"); drop_fetched(fetch_to) }
+                else if on_mac() {
+                    let app = app_of(here)
+                    let end = shell_ends(unpack_lines(fetch_to, app, f.version))
+                    if end == 0 && shell_goes_on(swap_lines(fetch_to, app, a.path, Native.pid())) { r.request_quit() }
+                    else { remember_update(home, Remembered { going: "", ..remembered(home) }); a.update_failed(if end == 3 { "You may not change what is in ${folder_of(app)}; get it from the page" } else if end == 4 { "Another window of Emaki is updating it already" } else { "The new version could not be unpacked" }) }
+                }
                 else if start_setup(fetch_to, a.path) { r.request_quit() }
                 else { remember_update(home, Remembered { going: "", ..remembered(home) }); a.update_failed("The setup did not start") }
             }
@@ -904,10 +914,26 @@ priv fn start_list(program: str, words: str, to: str) -> Option<std.sys.IoChild>
     c.timeout_ns = 60000000000
     (try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })).ok()
 }
+/// Lines for the Mac's shell, waited for: how they ended.
+priv fn shell_ends(lines: str) -> i32 needs { std.sys.Process } {
+    let c = std.sys.command("/bin/sh")
+    for q in ["-c", lines.clone()] { std.sys.arg(mut c, q) }
+    let .Some(child) = (try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })).ok() else { return -1 }
+    match move try child.close_exit() { .Ok(.Code { code }) => code.to_i32(), _ => -1 }
+}
+/// The same, but they go on when we are gone.
+priv fn shell_goes_on(lines: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("/bin/sh")
+    for q in ["-c", lines.clone()] { std.sys.arg(mut c, q) }
+    go_on(c)
+}
 /// Starts the setup, which goes on when we are gone, and opens the note again at the end.
 priv fn start_setup(setup: str, note: str) -> bool needs { std.sys.Process } {
     let c = std.sys.command(setup.replace("/", "\\"))
     for q in ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/UPDATE", "/LOG=${setup.replace("/", "\\")}.log", "/NOTE=${note.replace("/", "\\")}"] { std.sys.arg(mut c, q) }
+    go_on(c)
+}
+priv fn go_on(c: std.sys.Command) -> bool needs { std.sys.Process } {
     match move try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) {
         .Ok(child) => { match move std.sys.IoChild.detach(move child) { .Ok(_) => true, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child); false } } }
         .Err(_) => false

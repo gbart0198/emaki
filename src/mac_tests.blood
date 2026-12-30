@@ -28,3 +28,11 @@ test "while writing on a Mac, taking back and choosing everything work with Vim'
     play_keys(mut a, "<c-a>")
     assert a.ed.selection() is .Some(_)
 }
+
+test "only the app in Applications puts a newer one in its place" {
+    assert app_of("/Applications/Emaki.app/Contents/Resources") == "/Applications/Emaki.app"
+    assert app_of("/Users/a b/Applications/Emaki.app/Contents/Resources") == "/Users/a b/Applications/Emaki.app"
+    assert app_of("/Volumes/Emaki/Emaki.app/Contents/Resources") == ""
+    assert app_of("/private/var/folders/x/AppTranslocation/7/d/Emaki.app/Contents/Resources") == ""
+    assert app_of("/Users/a/emaki/dist") == ""
+}

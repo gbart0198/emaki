@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="1280" height="800">
+<rect width="640" height="400" fill="#a9beb4"/>
+<circle cx="572" cy="70" r="24" fill="#d9695a" opacity="0.85"/>
+<path d="M0 400 L0 338 L96 274 L176 326 L262 262 L372 336 L452 292 L560 344 L640 300 L640 400 Z" fill="#8fa99d"/>
+<path d="M0 400 L0 372 L120 330 L230 372 L350 334 L470 376 L640 340 L640 400 Z" fill="#7d998c"/>
+<path d="M272 190 C300 180 338 180 364 189" fill="none" stroke="#1c1f26" stroke-width="3.5" stroke-linecap="round" opacity="0.7"/>
+<path d="M352 177 L366 190 L350 200" fill="none" stroke="#1c1f26" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
+<text x="320" y="62" text-anchor="middle" font-family="Georgia, serif" font-size="21" fill="#1c1f26">Drag Emaki into Applications</text>
+</svg>
