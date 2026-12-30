@@ -148,6 +148,17 @@ test "the lists of models as they are printed" {
     assert model_name("a/b \"& del") == "a/bdel"
 }
 
+test "Codex: its models, and what is kept of its settings" {
+    let c = read_models(CODEX, "{\"models\":[{\"slug\":\"gpt-6.2-sol\",\"display_name\":\"GPT-6.2-Sol\",\"visibility\":\"list\",\"more\":{\"a\":[1]}},{\"slug\":\"codex-auto-review\",\"display_name\":\"x\",\"visibility\":\"hide\"}],\"other\":1}")
+    assert c.len() == 1 && c[0].id == "gpt-6.2-sol" && c[0].name == "GPT-6.2-Sol"
+    assert read_models(CODEX, "not a list").len() == 0
+    let config = "model = \"gpt-6.3-astra\" # mine\r\nmodel_reasoning_effort = 'high'\r\n[windows]\r\nsandbox = \"elevated\"\r\n[profiles.x]\r\nmodel = \"no\"\r\n"
+    assert codex_words(config, "") == "-c windows.sandbox=elevated -m gpt-6.3-astra -c model_reasoning_effort=high"
+    assert codex_words(config, "gpt-6.2-sol").contains("-m gpt-6.2-sol ")
+    assert codex_words("model = \"a & b\"", "") == "-c windows.sandbox=unelevated -m ab"
+    assert codex_words("", "") == "-c windows.sandbox=unelevated"
+}
+
 test "a model is found by a few letters" {
     let a = App.new()
     a.take_models(0, [Choice { id: "openai/gpt-6.2" }, Choice { id: "anthropic/claude-opus-5-6" }, Choice { id: "anthropic/claude-sonnet-5-6" }])

@@ -59,8 +59,8 @@ Marker and highlighter stick to the picture or text they are drawn on. Blocks an
 
 ## Agents
 
-An agent can read a board and work on it beside you, from OpenCode, Antigravity, Pi, Claude Code or anything else that can run a
-command.
+An agent can read a board and work on it beside you, from OpenCode, Antigravity, Pi, Claude Code, Codex or anything else that can
+run a command.
 
 **From the board:** choose some blocks, press Ctrl J and say what you want, or type a sentence after `:`. The agent gets the
 board and what you chose. Its blocks come in while you watch, marked with its name until you take them up, and one `u` takes all
@@ -83,8 +83,9 @@ folder has the board in words too, for those without the command.
 
 **What an agent asked from the board may do:** read, and change that board. Only with a project folder (`:project`, per note) may it
 also change files, there. It gets no free use of a shell. How that is held differs: OpenCode and Claude Code by permission rules,
-Pi by having no shell at all, only an `emaki` tool, and Antigravity by its own sandbox, in which commands reach only the note's
-folder, the project and temporary files. Agents you run yourself have whatever rights you gave them.
+Pi by having no shell at all, only an `emaki` tool, and Antigravity and Codex by their own sandboxes, in which commands reach only the
+note's folder, the project and temporary files. Of your Codex settings only the model, the effort and the kind of sandbox count here: its
+apps (your mail, say), plugins and MCP servers stay off, as they work outside that sandbox. Agents you run yourself have whatever rights you gave them.
 
 **Vim:** counts, `h j k l w b e W B E 0 ^ $ gg G { } f F t T ; , % * # n N`, `d c y > < gu gU g~` with motions and
 text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl R .`, `v V`, `/ ?`, `zz zt zb ZZ`.

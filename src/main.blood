@@ -243,7 +243,7 @@ priv fn program_of(name: str) -> str needs { Native } {
 }
 
 /// How each harness is started for one question: it may use the emaki command and read, and with a project folder change files there.
-priv fn harness_line(which: u64, program: str, model: str, folder: str, here: str, question: str, project: str) -> str needs { Native } {
+priv fn harness_line(which: u64, program: str, model: str, folder: str, here: str, question: str, project: str, calls: str) -> str needs { Native, std.sys.Env, std.sys.Fs } {
     // Only what a model's name is made of reaches the command line.
     let m = model_name(model)
     if which == 0 {
@@ -258,6 +258,15 @@ priv fn harness_line(which: u64, program: str, model: str, folder: str, here: st
         return "\"$program\"${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p \"Read the file $question and do what it asks.\""
     }
     if which == 2 { return "${start_of(program)} -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e \"$here/agents/pi-emaki.ts\" --tools read,grep,find,ls,emaki${if project.len() > 0 { ",edit,write" } else { "" }}${end_of(program)}" }
+    if which == CODEX {
+        // Its sandbox writes only to the folder it works in, these two and temporary files, and has no network. What works outside
+        // of it is left out: the person's own tools, and the apps of their account, such as their mail.
+        let own = std.sys.Env.var("CODEX_HOME") ?? ""
+        let config = std.sys.Fs.read_text("${if own.len() > 0 { own } else { "${std.sys.Env.var("USERPROFILE") ?? ""}/.codex" }}/config.toml") ?? ""
+        let off = ""
+        for f in ["apps", "plugins", "remote_plugin", "hooks", "browser_use", "computer_use", "image_generation", "goals", "multi_agent", "tool_suggest"] { off = "$off --disable $f" }
+        return "${start_of(program)} exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --color never --sandbox workspace-write -c approval_policy=never -c web_search=disabled$off ${codex_words(config, m)} --add-dir \"$folder\" --add-dir \"$calls\"${end_of(program)}"
+    }
     "\"$program\" -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir \"$folder\" --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project.len() > 0 { " Edit Write --permission-mode acceptEdits" } else { "" }}"
 }
 
@@ -573,7 +582,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                         Native.env("EMAKI_AS", h.0)
                         Native.env("EMAKI_HOME", home)
                         Native.env("EMAKI_CALLS", calls)
-                        let line = harness_line(a.harness, program_of(h.1), a.model(), files, here, question_file, a.agent.project)
+                        let line = harness_line(a.harness, program_of(h.1), a.model(), files, here, question_file, a.agent.project, calls)
                         heard = []
                         aside = []
                         if Native.agent_start(line, if a.agent.project.len() > 0 { a.agent.project.clone() } else { files }, question) != 0 {

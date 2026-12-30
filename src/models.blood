@@ -19,13 +19,41 @@ priv fn claude_models() -> Vec<Choice> {
     ]
 }
 pub const CLAUDE: u64 = 3
+pub const CODEX: u64 = 4
 
 /// What to ask harness `which` for its list; Claude has none.
-pub fn list_words(which: u64) -> str { if which == 2 { "--list-models" } else { "models" } }
+pub fn list_words(which: u64) -> str { if which == 2 { "--list-models" } else if which == CODEX { "debug models" } else { "models" } }
+
+/// What Codex says of its models. Some are only for itself.
+@derive(std.Json) pub struct CodexModel { pub slug: str, pub display_name: str = "", pub visibility: str = "" }
+@derive(std.Json) pub struct CodexModels { pub models: Vec<CodexModel> }
+
+/// Of a person's settings for Codex, what is kept when it is asked from a board: the model, how long it thinks, and which of its two
+/// sandboxes it uses. Nothing else of them counts there, since tools set up in them would run outside the sandbox.
+pub fn codex_words(config: str, model: str) -> str {
+    let (part, own, effort, box) = ("", "", "", "unelevated")
+    for l in config.replace("\r", "").split("\n") {
+        let t = l.trim().clone()
+        if t.starts_with("[") { part = t; continue }
+        let p = t.split("=")
+        if p.len() < 2 { continue }
+        // The value stands between quotes.
+        let v = p[1].replace("'", "\"").split("\"")
+        if v.len() < 3 { continue }
+        let (key, val) = (p[0].trim().clone(), model_name(v[1]))
+        if part == "" && key == "model" { own = val } else if part == "" && key == "model_reasoning_effort" { effort = val } else if part == "[windows]" && key == "sandbox" && val == "elevated" { box = val }
+    }
+    let m = if model.len() > 0 { model.clone() } else { own }
+    "-c windows.sandbox=$box${if m.len() > 0 { " -m $m" } else { "" }}${if effort.len() > 0 { " -c model_reasoning_effort=$effort" } else { "" }}"
+}
 
 /// Reads the list as the harness prints it. Lines that are no model are left out.
 pub fn read_models(which: u64, text: str) -> Vec<Choice> {
     let out: Vec<Choice> = []
+    if which == CODEX {
+        if (try std.json.decode<CodexModels>(text)).ok() is .Some(all) { for m in all.models { if m.visibility != "hide" && m.slug.len() > 0 && model_name(m.slug) == m.slug { out.push(Choice { id: m.slug.clone(), name: m.display_name.clone() }) } } }
+        return out
+    }
     for l in text.replace("\r", "").split("\n") {
         let (id, name) = ("", "")
         if which == 1 {

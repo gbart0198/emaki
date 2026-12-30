@@ -175,7 +175,7 @@ pub fn find_sounds(query: str) -> Vec<Entry> {
     ranked(move all, query)
 }
 
-pub fn harnesses() -> Vec<(str, str)> { [("OpenCode", "opencode"), ("Antigravity", "agy"), ("Pi", "pi"), ("Claude", "claude")] }
+pub fn harnesses() -> Vec<(str, str)> { [("OpenCode", "opencode"), ("Antigravity", "agy"), ("Pi", "pi"), ("Claude", "claude"), ("Codex", "codex")] }
 pub fn find_harness(there: Vec<bool>, query: str) -> Vec<Entry> {
     let all: Vec<Entry> = []
     let h = harnesses()
