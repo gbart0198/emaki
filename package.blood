@@ -1,6 +1,6 @@
 Package {
     name: "emaki"
-    version: "0.0.8"
+    version: "0.0.9"
     entry: "emaki.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
