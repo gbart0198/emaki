@@ -6,20 +6,24 @@
 
 An *emaki* is a Japanese picture scroll that tells a story in pictures and words, read a stretch at a time.
 
-A blank page, a blinking cursor and Vim's keys. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
-The app is about 6,000 lines of Blood, in [`src/`](src), and one C file of about 500 lines for parts of Windows (sound, pictures, dropped files,
-starting agents, outlines of letters), [`native/emaki_win.c`](native/emaki_win.c). GitHub does not know Blood yet, so it shows no language for this project.
+A blank page, a blinking cursor and Vim's keys, or [ordinary ones](#keys-for-writing). Around the page is a board for blocks, pictures and drawings, which
+an [agent](#agents) can work on beside you. Written in [Blood](https://github.com/anomalyco/blood) on Blood's own `ui` package, for Windows.
+The app is about 8,000 lines of Blood, in [`src/`](src), and two C files of about 700 lines for parts of Windows (sound, pictures and the words in them,
+dropped files, starting agents, outlines of letters), in [`native/`](native). GitHub does not know Blood yet, so it shows no language for this project.
 
 [Watch the teaser](film/teaser.mp4) (51 seconds, with sound), [an agent at work on a board](film/agents.mp4), or [a whole level written in a minute](film/launch.mp4). This is an alpha, for Windows only.
 
-**[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it.
+**[Download it](https://github.com/gbart0198/emaki/releases)**, or [build it](#working-on-it). It is not signed yet, so Windows warns when you open it:
+*More info*, then *Run anyway*. It needs Windows 10 (1809 or newer) or 11 and a 64-bit processor with AVX2 (most since about 2013).
 **emaki-setup** installs it for you alone, without admin rights; the zip runs from wherever you unpack it. Give it a file to open one: `Emaki.exe some.md`.
 
 The installed Emaki looks for a new version once a day and offers it in the corner; **Update and restart** does the rest and opens your note again.
 `:update` looks at once, `:updates` turns the daily look off.
 
 Notes are plain `.md` files in `Documents/Emaki`, saved by themselves a moment after you stop typing. The first Ctrl S asks for a name and a folder;
-until then a note is called after the day and the time.
+until then a note is called after the day and the time. `:folder` shows where a note is, and `:delete` moves it to `Documents/Emaki/.trash`.
+
+**New to Vim?** Emaki starts with its keys. A blank note is ready to write in; Esc stops writing and `i` starts again. For ordinary keys press Ctrl K, type `vim` and press Enter.
 
 | Keys | |
 |---|---|
@@ -34,18 +38,20 @@ until then a note is called after the day and the time.
 | Ctrl + and Ctrl −, F11 | larger, smaller: the text of the page, or the whole board; full screen |
 
 The commands start with those that are of use where you are. The others are found by typing, or with **Show all commands** at the end of the list:
-`:sounds` chooses a typing sound and plays it as you walk the list, `:volume` opens a slider, `:mute` turns it off and on, `:theme` shows the themes.
+`:sounds` chooses a typing sound and plays it as you walk the list, `:volume` opens a slider for how loud it is, `:mute` turns it
+off and on, `:theme` shows the themes, `:date` writes today's date, `:copy` copies the whole note. `:keybinds` shows every key.
 
-**The board.** A note can have writing, pictures and drawings around it. Drop a picture anywhere, or paste one. Double-click to write.
+**The board.** A note can have writing, pictures and drawings around it. Drop a picture anywhere, paste one, or choose one with `:picture`.
+Double-click to write.
 
 | Keys on the board | |
 |---|---|
 | `1`–`7` | pointer, writing, marker, highlighter, eraser, arrow, hand, as on the bar; `c` next colour |
 | `h j k l`, arrows or `H J K L` | choose the next block, move the chosen ones |
-| Enter or double-click, Esc Esc | write in a block, leave it |
+| Enter or double-click, Esc Esc | write in a block, leave it (one Esc without Vim) |
 | `r`, or Enter on an arrow | name a block, label an arrow |
 | `o` | write right under the chosen block, for a caption |
-| `/`, then `n` and `N` | search the board: writing, names, labels, and the words in pictures; next, last |
+| `/` or Ctrl F, then `n` and `N` | search the board: writing, names, labels, and the words in pictures; next, last |
 | `x`, `u`, Ctrl R, Ctrl D, Ctrl A | delete, undo, redo, duplicate, choose all |
 | the hand, or drag with Space, the right or the middle button | move the board |
 | wheel, Shift wheel, arrow keys with nothing chosen | move it too |
@@ -67,13 +73,17 @@ Marker and highlighter stick to the picture or text they are drawn on. Blocks an
 ## Agents
 
 An agent can read a board and work on it beside you, from OpenCode, Antigravity, Pi, Claude Code, Codex or anything else that can
-run a command.
+run a command. Emaki brings no agent of its own: install one of these and sign in to it first.
 
-**From the board:** choose some blocks, press Ctrl J and say what you want, or type a sentence after `:`. The agent gets the
-board and what you chose. Its blocks come in while you watch, marked with its name until you take them up, and one `u` takes all
-of it back. Its answer appears in the corner. `:harness` and `:model` choose who answers (a few letters find a model, Tab writes it out), `:stop` stops it.
+**From the board:** choose the agent once with `:harness`. Then choose some blocks, press Ctrl J and say what you want, or type a sentence after `:`. The agent gets the
+board and what you chose. Its blocks come in while you watch, marked with its name until you take them up (`:accept` takes all), and one `u`
+takes all of it back. Its answer appears in the corner; `:keep` puts it on the board. `:model` chooses the model (a few letters find one, Tab writes
+it out), `:stop` stops the agent.
 
-**From your harness:** put `dist/bin` on your PATH and give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
+**With your files:** `:project` chooses a folder that agents asked from this note work in and may change. Emaki remembers it for each note; it does not
+open the folder or show what is in it. Without one, an agent changes only the board.
+
+**From your harness:** the setup can put the `emaki` command on your PATH (from the zip, add its `bin` folder; from a build, `dist/bin`). Give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
 `emaki guide`). Then "look at my board" means the one you have open.
 
 ```sh
@@ -85,14 +95,17 @@ emaki draw map.svg --right "Boss room"       # a drawing of its own, such as a m
 emaki batch < steps.json                     # several steps, all or none
 ```
 
+`emaki guide` lists the rest: editing, moving, naming and removing blocks, and adding pictures.
+
 A note that is not open is changed on disk by the same steps (`--note "its title"`). After every save `board.md` in the note's
 folder has the board in words too, for those without the command.
 
-**What an agent asked from the board may do:** read, and change that board. Only with a project folder (`:project`, per note) may it
-also change files, there. It gets no free use of a shell. How that is held differs: OpenCode and Claude Code by permission rules,
+**What an agent asked from the board may do:** read, and change that board. Only with a project folder may it also change files, there. It gets no free use of a shell. How that is held differs: OpenCode and Claude Code by permission rules,
 Pi by having no shell at all, only an `emaki` tool, and Antigravity and Codex by their own sandboxes, in which commands reach only the
 note's folder, the project and temporary files. Of your Codex settings only the model, the effort and the kind of sandbox count here: its
 apps (your mail, say), plugins and MCP servers stay off, as they work outside that sandbox. Agents you run yourself have whatever rights you gave them.
+
+## Keys for writing
 
 **Vim:** counts, `h j k l w b e W B E 0 ^ $ gg G { } f F t T ; , % * # n N`, `d c y > < gu gU g~` with motions and
 text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl R .`, `v V`, `/ ?`, `zz zt zb ZZ`.
@@ -141,12 +154,13 @@ git push origin v0.0.8          # a tag makes a release on GitHub; it says what 
 | `src/update.blood`, `installer/` | looking for a new version and putting it in; the setup |
 | `src/keys.blood` | your own keys: reading `keys.vim`, finding a map |
 | `src/launch.blood`, `src/app.blood` | commands, and everything the app knows |
-| `src/view.blood` | drawing and springs |
+| `src/view.blood`, `src/volume.blood` | drawing and springs; the volume slider |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
 | `src/saveas.blood` | names and places for notes |
 | `src/find.blood`, `native/emaki_words.c` | searching the board; reading the words in pictures |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
+| `src/models.blood` | the models each agent has, and finding one |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |
 | `src/sound.blood`, `native/emaki_win.c` | the keyboards; mixer, pictures, clipboard and dropped files |
 | `src/film.blood`, `film/` | the teaser, played from `film/teaser.txt`; the trailer is made in `film/trailer/` |
