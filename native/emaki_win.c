@@ -203,13 +203,12 @@ static int wide(const uint8_t *s, size_t n, wchar_t *w, int cap) {
     for (int i = 0; i < k; i++) if (w[i] == L'/') w[i] = L'\\';
     return k;
 }
-// Decodes a file, no side longer than `most`, turned the way the camera was held. emaki_image_pixels hands the pixels over.
-int32_t emaki_image_open(const uint8_t *path, size_t n, uint32_t most, uint32_t *w, uint32_t *h) {
-    wchar_t p[2048]; IWICImagingFactory *f = wic();
+// Decodes a file, no side longer than `most` and never enlarged more than `grow` times, turned the way the camera was held. The pixels are the caller's to free.
+int32_t emaki_decode(IWICImagingFactory *f, const wchar_t *p, uint32_t most, double grow, uint8_t **px, uint32_t *w, uint32_t *h) {
     IWICBitmapDecoder *d = NULL; IWICBitmapFrameDecode *fr = NULL; IWICBitmapScaler *sc = NULL; IWICFormatConverter *co = NULL; IWICBitmapFlipRotator *ro = NULL; IWICMetadataQueryReader *me = NULL;
     int32_t ok = 0;
-    free(picture); picture = NULL; *w = *h = 0;
-    if (!f || !wide(path, n, p, 2048)) return 0;
+    uint8_t *to = NULL; *px = NULL; *w = *h = 0;
+    if (!f) return 0;
     if (FAILED(IWICImagingFactory_CreateDecoderFromFilename(f, p, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) || FAILED(IWICBitmapDecoder_GetFrame(d, 0, &fr))) goto done;
     UINT iw = 0, ih = 0, turn = WICBitmapTransformRotate0;
     if (FAILED(IWICBitmapFrameDecode_GetSize(fr, &iw, &ih)) || !iw || !ih) goto done;
@@ -220,7 +219,7 @@ int32_t emaki_image_open(const uint8_t *path, size_t n, uint32_t most, uint32_t 
         PropVariantClear(&v);
     }
     double k = iw > ih ? (double)most / iw : (double)most / ih;
-    if (k > 1) k = 1;
+    if (k > grow) k = grow;
     UINT tw = (UINT)(iw * k + 0.5), th = (UINT)(ih * k + 0.5);
     if (!tw) tw = 1;
     if (!th) th = 1;
@@ -232,8 +231,8 @@ int32_t emaki_image_open(const uint8_t *path, size_t n, uint32_t most, uint32_t 
         last = (IWICBitmapSource *)ro;
         if (turn != WICBitmapTransformRotate180) { UINT t = tw; tw = th; th = t; }
     }
-    picture = malloc((size_t)tw * th * 4);
-    if (picture && SUCCEEDED(IWICBitmapSource_CopyPixels(last, NULL, tw * 4, tw * th * 4, picture))) { *w = picture_w = tw; *h = picture_h = th; ok = 1; }
+    to = malloc((size_t)tw * th * 4);
+    if (to && SUCCEEDED(IWICBitmapSource_CopyPixels(last, NULL, tw * 4, tw * th * 4, to))) { *px = to; *w = tw; *h = th; ok = 1; } else free(to);
     if (kept) IWICBitmap_Release(kept);
 done:
     if (me) IWICMetadataQueryReader_Release(me);
@@ -243,6 +242,14 @@ done:
     if (fr) IWICBitmapFrameDecode_Release(fr);
     if (d) IWICBitmapDecoder_Release(d);
     return ok;
+}
+// Opens a picture; emaki_image_pixels hands the pixels over.
+int32_t emaki_image_open(const uint8_t *path, size_t n, uint32_t most, uint32_t *w, uint32_t *h) {
+    wchar_t p[2048];
+    free(picture); picture = NULL; *w = *h = 0;
+    if (!wide(path, n, p, 2048) || !emaki_decode(wic(), p, most, 1.0, &picture, w, h)) return 0;
+    picture_w = *w; picture_h = *h;
+    return 1;
 }
 int32_t emaki_image_pixels(uint8_t *out, size_t n) {
     if (!picture || n < (size_t)picture_w * picture_h * 4) return 0;

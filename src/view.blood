@@ -267,16 +267,26 @@ priv fn draw_foot(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, toast: f32) {
     let narrow = a.w < 760.0
     let end = if a.split && !narrow && !a.desk.shown { a.w - g.page_w } else { a.w }
     if a.search is .Some(q) {
-        let lead = if a.ed.back { "?" } else { "/" }
+        let on_board = a.desk.shown && !a.desk.writing
+        let along = a.seek_words()
+        let along_w = width(along).to_f32() * 12.5 * a.advance
+        if on_board {
+            // Whatever lies there on the board, the words stay readable.
+            block(mut v, 14.0, y - 7.0, 24.0 + 15.0 * a.advance * (1.6 + width(q).to_f32()), 29.0, c.panel.with_alpha(0.94), 14.5)
+            if along.len() > 0 { block(mut v, a.w - 36.0 - along_w, y - 7.0, along_w + 24.0, 29.0, c.panel.with_alpha(0.94), 14.5) }
+        }
+        let lead = if a.ed.back && !on_board { "?" } else { "/" }
         ink(mut v, lead, 24.0, y - 2.0, 15.0, MONO, c.accent)
         ink(mut v, q, 24.0 + 15.0 * a.advance * 1.6, y - 2.0, 15.0, MONO, c.text)
         block(mut v, 24.0 + 15.0 * a.advance * (1.6 + width(q).to_f32()) + 1.0, y - 2.0, 2.0, 19.0, c.accent, 1.0)
+        ink(mut v, along, a.w - 24.0 - along_w, y, 12.5, MONO, c.muted)
         return
     }
     if a.split && narrow && !a.desk.shown { return }
     if a.desk.shown && !a.desk.writing {
         ink(mut v, a.mode_label(), 24.0, y, 12.5, MONO, if a.hover == 1 { c.accent } else { c.muted })
-        let far = "${(a.desk.zoom * 100.0 + 0.5).to_u64()}%"
+        let along = a.seek_words()
+        let far = "$along${if along.len() > 0 { "   " } else { "" }}${(a.desk.zoom * 100.0 + 0.5).to_u64()}%"
         ink(mut v, far, a.w - 24.0 - width(far).to_f32() * 12.5 * a.advance, y, 12.5, MONO, c.faint)
         return
     }

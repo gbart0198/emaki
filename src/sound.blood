@@ -10,6 +10,8 @@ extern service Native {
     fn open(target: [u8]) = "emaki_open"
     fn image_open(path: [u8], most: u32, mut w: u32, mut h: u32) -> i32 = "emaki_image_open"
     fn image_pixels(mut out: [u8]) -> i32 = "emaki_image_pixels"
+    fn words_ask(path: [u8]) -> i32 = "emaki_words_ask"
+    fn words_take(mut out: [u8], mut how: u32) -> u64 = "emaki_words_take"
     fn clip_picture(to: [u8], mut files: [u8]) -> u64 = "emaki_clip_picture"
     fn pick_picture(mut out: [u8]) -> u64 = "emaki_pick_picture"
     fn film_open(cmd: [u8]) -> i32 = "emaki_film_open"

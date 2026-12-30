@@ -307,6 +307,7 @@ priv fn draw_block(mut v: ui.View<Msg>, a: App, b: Block, r: ui.Rect, c: Inks, z
             draw_ink(mut v, "light", b, c, z, true)
         } else { draw_ink(mut v, "light", b, c, z, true) }
         draw_ink(mut v, "ink", b, c, z, false)
+        draw_found(mut v, a, b, c, z, round)
         if picked && !(b.what is .Ink && a.desk.act is .Draw { .. }) {
             v.rect("chosen", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: round, border_w: if writing { 1.0 } else { 2.0 }, border: .Some(c.accent.with_alpha(if writing { 0.45 } else { 0.95 })) }) })
             if !writing && a.desk.tool is .Pick {

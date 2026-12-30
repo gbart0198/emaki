@@ -59,6 +59,9 @@ pub struct App {
     pub desk: Desk
     pub film: Film = Film {}
     pub tex: Map<str, Tex> = Map.new()
+    /// The words in the pictures of this note, as far as they have been read.
+    pub read: Map<str, Vec<Seen>> = Map.new()
+    pub reader: Reader = Reader {}
     /// Another note is on its way: what is typed meanwhile waits for it.
     pub busy: bool = false
     pub agent: Agent = Agent {}
@@ -264,6 +267,7 @@ pub fn App.show(mut a: App, path: str, text: str, board: Option<SavedBoard>) {
     a.ed.reg_line = reg_line
     a.path = path.clone()
     a.tex = Map.new()
+    a.read = Map.new()
     a.saved = a.ed.rev
     a.words_rev = 0xffff_ffff
     a.visit += 1
@@ -575,7 +579,7 @@ priv fn App.act(mut a: App, k: Key, shift: bool) {
 }
 
 /// The text of a one-line field after a key.
-priv fn edited(s: str, k: Key) -> str {
+pub fn edited(s: str, k: Key) -> str {
     if k.ch == K_BS && !k.ctrl { return s[0..prev_at(s, s.len())].clone() }
     if k.ctrl && k.ch == 'u' { return "" }
     if k.ctrl && (k.ch == 'w' || k.ch == K_BS) {
@@ -620,6 +624,7 @@ priv fn App.launch_key(mut a: App, k: Key) {
 }
 
 priv fn App.search_key(mut a: App, k: Key) {
+    if a.desk.shown && !a.desk.writing { a.seek_key(k); return }
     let q = a.search ?? ""
     if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) || (k.ch == K_BS && q.len() == 0) { a.search = .None; a.ed.query = ""; a.ed.cur = a.search_from; a.ed.settle(); a.follow(.None); return }
     if k.ch == K_ENTER { a.search = .None; return }
@@ -637,6 +642,7 @@ priv fn App.search_key(mut a: App, k: Key) {
 pub fn App.paste(mut a: App, s: str) {
     if a.open && a.launch.list is .Saving { a.launch.query = "${if a.launch.whole { "" } else { a.launch.query.clone() }}${s.replace("\r", "").replace("\n", " ").trim()}"; a.launch.whole = false; return }
     if a.open { a.launch.query = "${a.launch.query}${s.replace("\r", "").replace("\n", " ")}"; a.launch.sel = 0; a.launch.top = 0; a.refind(); return }
+    if a.search is .Some(q) && a.desk.shown && !a.desk.writing { a.seek_type("$q${s.replace("\r", "").replace("\n", " ")}"); return }
     if a.search is .Some(q) { let next = "$q${s.replace("\r", "").replace("\n", " ")}"; a.ed.query = next.clone(); a.search = .Some(next); a.ed.find_next(true); a.ed.settle(); return }
     if a.desk.shown && !a.desk.writing { let (x, y) = a.free_place(); a.new_text(x, y, CARD_W) }
     a.ed.type_text(s)
@@ -729,7 +735,7 @@ pub fn App.update(mut a: App, move m: Msg) {
                 if x > a.w - 64.0 && y < 60.0 { a.agent.said_on = false }
                 return
             }
-            if a.desk.shown { a.desk_down(x, y, clicks, button, shift); return }
+            if a.desk.shown { if !a.desk.writing { a.seek_end() }; a.desk_down(x, y, clicks, button, shift); return }
             if button != 0 { a.desk_lift(); return }
             let g = a.place()
             if a.split && x >= g.page_x {

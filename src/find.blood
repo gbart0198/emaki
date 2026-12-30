@@ -1,0 +1,300 @@
+/// Searching the board: the words of blocks as they are seen, names, labels of arrows, and the words in pictures.
+namespace emaki
+
+/// A word and where it is. `glued` when nothing stands between it and the one before, `even` when all its letters are as wide.
+pub struct Seen { pub text: str, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub glued: bool = false, pub even: bool = false }
+
+/// One place where the search text is. Boxes count from the corner of the block, for a block `of` wide; without any it is the
+/// name of the block, or the label of the arrow.
+pub struct Found { pub id: u64, pub boxes: Vec<(f32, f32, f32, f32)> = [], pub of: f32 = 0.0 }
+
+pub struct Seek {
+    /// Whether what was found is marked. The query stays for n and N.
+    pub on: bool = false
+    pub query: str = ""
+    pub found: Vec<Found> = []
+    pub at: u64 = 0
+    /// How the board was before, for Esc.
+    pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 1.0, pub picked: Vec<u64> = []
+    /// How near it went by itself for small letters; the next one starts from `zoom` again.
+    pub near: f32 = 0.0
+}
+
+/// The picture that is being read for its words, one at a time.
+pub struct Reader { pub on: bool = false, pub path: str = "", pub file: str = "", pub changed: i64 = 0 }
+
+/// What the reader of pictures wrote: a word to a line, after its place in ten thousandths of the picture.
+pub fn read_seen(s: str) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    for l in split_lines(s) {
+        let p = l.split(" ")
+        if p.len() < 5 { continue }
+        let n: Vec<f32> = [(std.num.parse_i64(p[i]) ?? 0).to_f32() / 10000.0 for i in 0..4]
+        out.push(Seen { text: std.text.join(p.slice(4, p.len()), " "), x: n[0], y: n[1], w: n[2], h: n[3] })
+    }
+    out
+}
+
+/// The words of a set page.
+priv fn seen_on(p: Page, advance: f32) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    for w in p.words {
+        // A line of code is one word that is said to be as wide as the page.
+        let wide = if w.face == MONO { lo(w.w, width(w.text).to_f32() * w.size * advance) } else { w.w }
+        let glued = false
+        if out.len() > 0 { let l = out[out.len() - 1]; glued = (l.y - w.y).abs() < w.size * 0.6 && (w.x - l.x - l.w).abs() < w.size * 0.12 }
+        out.push(Seen { text: w.text.clone(), x: w.x, y: w.y, w: wide, h: w.size * 1.4, glued, even: w.face == MONO })
+    }
+    out
+}
+
+/// About how wide the letters of a piece of a word are together, an ordinary one being 1.
+priv fn breadth(s: str, even: bool) -> f32 {
+    let out: f32 = 0.0
+    for c in s.chars() { out += if even { 1.0 } else if ".,;:'!|()[]ijlI".contains(char_str(c)) { 0.5 } else if "frt-\"".contains(char_str(c)) { 0.7 } else if c == 'm' || c == 'w' || c == 'M' || c == 'W' { 1.5 } else if c >= 'A' && c <= 'Z' { 1.2 } else { 1.0 } }
+    out
+}
+
+/// Every place where `query` is in the words, also from one word or line into the next. Each has a box for every line it is on.
+pub fn boxes_in(words: Vec<Seen>, query: str) -> Vec<Vec<(f32, f32, f32, f32)>> {
+    let out: Vec<Vec<(f32, f32, f32, f32)>> = []
+    let text = ""
+    let starts: Vec<u64> = []
+    for w in words {
+        if text.len() > 0 && !w.glued { text.push(" ") }
+        starts.push(text.len())
+        text.push(w.text)
+    }
+    let from: u64 = 0
+    for h in hits_in(text, query) {
+        let end = h + query.len()
+        while from + 1 < words.len() && starts[from] + words[from].text.len() <= h { from += 1 }
+        let boxes: Vec<(f32, f32, f32, f32)> = []
+        let i = from
+        while i < words.len() && starts[i] < end {
+            let n = words[i].text.len()
+            let (a, b) = (max(h, starts[i]) - starts[i], min(end, starts[i] + n) - starts[i])
+            if a < b {
+                let s = words[i].text.clone()
+                let even = words[i].even
+                let one = words[i].w / hi(breadth(s, even), 0.1)
+                let q = (words[i].x + one * breadth(s[0..a], even), words[i].y, one * breadth(s[a..b], even), words[i].h)
+                let k = boxes.len()
+                if k > 0 && (boxes[k - 1].1 - q.1).abs() < q.3 * 0.5 && q.0 >= boxes[k - 1].0 {
+                    let l = boxes[k - 1]
+                    let top = lo(l.1, q.1)
+                    boxes[k - 1] = (l.0, top, q.0 + q.2 - l.0, hi(l.1 + l.3, q.1 + q.3) - top)
+                } else { boxes.push(q) }
+            }
+            i += 1
+        }
+        if boxes.len() > 0 { out.push(boxes) }
+    }
+    out
+}
+
+/// The name that stands over a block, if it says something else than its first line.
+pub fn Block.shown_name(b: Block) -> str { if b.name.len() > 0 && !(b.what is .Text && title_of(split_lines(b.text)) == b.name) { b.name.clone() } else { "" } }
+
+priv fn App.arrow_middle(a: App, r: Arrow) -> Option<(f32, f32)> {
+    let (Some(f), Some(t)) = (a.area(r.from), a.area(r.to)) else { return .None }
+    let line = arrow_path(f, t, r.from < r.to)
+    .Some(line[line.len() / 2])
+}
+
+/// Everything on the board with `query` in it, from the top down and from left to right.
+pub fn App.finds(a: App, query: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    if query.trim().len() == 0 { return out }
+    let order: Vec<(f32, f32, u64)> = []
+    for b in a.desk.board.blocks { if a.there(b) { order.push((b.y, b.x, b.id)) } }
+    for r in a.desk.board.arrows { if hits_in(r.label, query).len() > 0 { if a.arrow_middle(r) is .Some(m) { order.push((m.1, m.0, r.id)) } } }
+    order.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else if p.1 < q.1 { .Less } else if p.1 > q.1 { .Greater } else { .Equal } }
+    for o in order {
+        let .Some(i) = a.desk.board.at(o.2) else { out.push(Found { id: o.2 }); continue }
+        let b = a.desk.board.blocks[i]
+        if hits_in(b.shown_name(), query).len() > 0 { out.push(Found { id: b.id }) }
+        if b.what is .Text {
+            if a.desk.pages.get_view(b.id) is .Some(d) {
+                for q in boxes_in(seen_on(d.page, a.advance), query) { out.push(Found { id: b.id, of: b.w, boxes: [(k.0 + PAD_X, k.1 + PAD_Y, k.2, k.3) for k in q] }) }
+            } else if hits_in(b.text, query).len() > 0 { out.push(Found { id: b.id }) }
+        } else if b.what is .Picture {
+            if a.read.get_view(b.file) is .Some(words) {
+                for q in boxes_in(words, query) { out.push(Found { id: b.id, of: b.w, boxes: [(k.0 * b.w, k.1 * b.h, k.2 * b.w, k.3 * b.h) for k in q] }) }
+            }
+        }
+    }
+    out
+}
+
+/// Where something found is on the board: its middle, and how high its letters are, or 0.
+priv fn App.found_at(a: App, f: Found) -> (f32, f32, f32) {
+    if a.desk.board.at(f.id) is .Some(i) {
+        let b = a.desk.board.blocks[i]
+        if f.boxes.len() == 0 { return (b.x + b.w / 2.0, b.y + lo(a.high(b), 300.0) / 2.0, 0.0) }
+        let q = f.boxes[0]
+        let k = b.w / hi(f.of, 1.0)
+        return (b.x + (q.0 + q.2 / 2.0) * k, b.y + (q.1 + q.3 / 2.0) * k, q.3 * k)
+    }
+    for r in a.desk.board.arrows { if r.id == f.id { if a.arrow_middle(r) is .Some(m) { return (m.0, m.1, 0.0) } } }
+    (a.desk.x, a.desk.y, 0.0)
+}
+
+/// Chooses the one it is at, and brings it into view if it is not, or too small to read.
+priv fn App.seek_go(mut a: App) {
+    let s = a.desk.seek
+    if s.at >= s.found.len() { return }
+    a.desk.picked = [s.found[s.at].id]
+    let (x, y, h) = a.found_at(s.found[s.at])
+    let back = s.near > 0.0 && a.desk.zoom == s.near
+    let zoom = if back { s.zoom } else { a.desk.zoom }
+    let small = h > 0.0 && h * zoom < 10.0
+    if small { zoom = hi(zoom, lo(14.0 / h, 3.0)) }
+    a.desk.seek.near = if small { zoom } else { 0.0 }
+    let (sx, sy) = ((x - a.desk.x) * a.desk.zoom + a.w / 2.0, (y - a.desk.y) * a.desk.zoom + a.h / 2.0)
+    if zoom == a.desk.zoom && sx > 60.0 && sx < a.w - 60.0 && sy > 50.0 && sy < a.h - BAR_H - 70.0 { return }
+    a.desk.zoom = zoom
+    a.desk.x = x
+    a.desk.y = y
+    a.desk.glide = true
+}
+priv fn App.seek_back(mut a: App) {
+    let s = a.desk.seek.clone()
+    if a.desk.x != s.x || a.desk.y != s.y || a.desk.zoom != s.zoom { a.desk.x = s.x; a.desk.y = s.y; a.desk.zoom = s.zoom; a.desk.glide = true }
+    a.desk.picked = s.picked
+}
+
+pub fn App.seek_start(mut a: App) {
+    a.search = .Some("")
+    a.desk.seek = Seek { on: true, x: a.desk.x, y: a.desk.y, zoom: a.desk.zoom, picked: a.desk.picked.clone() }
+}
+/// Looks for what is written now, from where the search began: the nearest comes first.
+pub fn App.seek_type(mut a: App, q: str) {
+    a.search = .Some(q.clone())
+    a.desk.seek.query = q.clone()
+    a.desk.seek.found = a.finds(q)
+    a.seek_back()
+    let best: Option<(f32, u64)> = .None
+    for i in 0..a.desk.seek.found.len() {
+        let (x, y, _) = a.found_at(a.desk.seek.found[i])
+        let far = (x - a.desk.seek.x).abs() + (y - a.desk.seek.y).abs()
+        if best is .Some(b) { if far < b.0 { best = .Some((far, i)) } } else { best = .Some((far, i)) }
+    }
+    if best is .Some(b) { a.desk.seek.at = b.1; a.seek_go() }
+}
+/// The line is done with; what was found stays marked.
+pub fn App.seek_end(mut a: App) {
+    if a.search is .None { return }
+    a.search = .None
+    if a.desk.seek.query.trim().len() == 0 { a.desk.seek.on = false }
+    else if a.desk.seek.found.len() == 0 { a.desk.seek.on = false; a.say(if a.reader.on { "Not found, but a picture is still being read" } else { "Not on this board" }) }
+}
+pub fn App.seek_key(mut a: App, k: Key) {
+    let q = a.search ?? ""
+    if k.ch == K_ESC || (k.ctrl && (k.ch == 'c' || k.ch == '[')) || (k.ch == K_BS && q.len() == 0) { a.search = .None; a.seek_back(); a.desk.seek = Seek {}; return }
+    if k.ch == K_ENTER { a.seek_end(); return }
+    let next = edited(q, k)
+    if next != q { a.seek_type(next) }
+}
+/// To the next one, or the last. It looks again, as the board may have changed.
+pub fn App.seek_step(mut a: App, ahead: bool) {
+    if a.desk.seek.query.trim().len() == 0 { return }
+    let was = a.desk.seek.on
+    a.desk.seek.found = a.finds(a.desk.seek.query)
+    let n = a.desk.seek.found.len()
+    a.desk.seek.on = n > 0
+    if n == 0 { a.say("Not on this board"); return }
+    a.desk.seek.at = if !was { min(a.desk.seek.at, n - 1) } else if ahead { (a.desk.seek.at + 1) % n } else { (min(a.desk.seek.at, n) + n - 1) % n }
+    a.seek_go()
+}
+/// The words of a picture have come in. A search that is under way takes them up, and stays where it is.
+pub fn App.take_words(mut a: App, file: str, words: str) {
+    a.read.insert(file.clone(), read_seen(words))
+    if !a.desk.seek.on || a.desk.seek.query.trim().len() == 0 { return }
+    if a.desk.seek.found.len() == 0 { if a.search is .Some(_) { let q = a.desk.seek.query.clone(); a.seek_type(q) }; return }
+    let old = a.desk.seek.found[min(a.desk.seek.at, a.desk.seek.found.len() - 1)].clone()
+    a.desk.seek.found = a.finds(a.desk.seek.query)
+    for i in 0..a.desk.seek.found.len() { if a.desk.seek.found[i].id == old.id && a.desk.seek.found[i].boxes == old.boxes { a.desk.seek.at = i } }
+}
+/// How far along it is, for the bottom of the window.
+pub fn App.seek_words(a: App) -> str {
+    let s = a.desk.seek
+    if !s.on || s.query.trim().len() == 0 { return "" }
+    let n = s.found.len()
+    let far: str = if n == 0 { "nothing" } else { "${min(s.at + 1, n)} of $n" }
+    if a.reader.on { "$far, still reading pictures" } else { far }
+}
+
+/// What was found in a block, over its words.
+pub fn draw_found(mut v: ui.View<Msg>, a: App, b: Block, c: Inks, z: f32, round: f32) {
+    let s = a.desk.seek
+    if !s.on { return }
+    let any = false
+    for f in s.found { if f.id == b.id { any = true } }
+    if !any { return }
+    // Pictures have every colour, so the marks on them have one of their own, and an edge.
+    let picture = b.what is .Picture
+    let col = if picture { ui.Color.from_rgb(0xf0b341, 1.0) } else { c.accent }
+    v.stack("found", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for i in 0..s.found.len() {
+            let f = s.found[i]
+            if f.id != b.id { continue }
+            let here = i == s.at
+            if f.boxes.len() == 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, b.w * z, a.high(b) * z), fill: ui.Color.clear(), radius: round, border_w: 2.0, border_color: col.with_alpha(if here { 0.9 } else { 0.45 }) }); continue }
+            // Writing of another width has its words elsewhere.
+            if !picture && (f.of - b.w).abs() > 0.5 { continue }
+            let k = z * b.w / hi(f.of, 1.0)
+            for q in f.boxes {
+                let r = ui.Rect.new(q.0 * k - 2.0, q.1 * k - 1.0, q.2 * k + 4.0, q.3 * k + 2.0)
+                let _ = v.paint_rect(ui.PaintRect { at: r, fill: col.with_alpha(if here { 0.3 } else { 0.16 }), radius: 4.0, border_w: if here || picture { 1.5 } else { 0.0 }, border_color: col.with_alpha(if here { 1.0 } else { 0.6 }) })
+            }
+        }
+        v.spacer("s", .Fill, .Fill)
+    }
+}
+
+// Reading pictures, and remembering what was read beside the note
+
+@derive(std.Json) pub struct SavedRead { pub file: str, pub changed: i64, pub words: str }
+@derive(std.Json) pub struct SavedReads { pub pictures: Vec<SavedRead> = [] }
+
+priv fn reads_of(folder: str) -> SavedReads needs { std.sys.Fs } { (try { std.json.decode<SavedReads>(std.sys.Fs.read_text("$folder/words.json")?)? }).ok() ?? SavedReads {} }
+
+/// Takes in what has been read, and starts on the next picture whose words are not known. Says whether something new came in.
+pub fn read_pictures(mut a: App) -> bool needs { Native, std.sys.Fs } {
+    let news = false
+    if a.reader.on {
+        let how = 0u32
+        let some: Vec<u8> = Vec.zeroed_u8(262144)
+        let n = Native.words_take(mut some, mut how)
+        if how == 1 { return false }
+        a.reader.on = false
+        news = true
+        let words = std_text(some[0..n])
+        if how == 2 {
+            let folder = side(a.reader.path)
+            let all = reads_of(folder)
+            let file = a.reader.file.clone()
+            all.pictures.retain { p => p.file != file }
+            all.pictures.push(SavedRead { file, changed: a.reader.changed, words: words.clone() })
+            let _ = (try std.sys.Fs.write_atomic("$folder/words.json", std.json.encode(all))).ok()
+        }
+        // Another note may be open by now. What could not be read is not tried again until then.
+        if a.reader.path == a.path { let file = a.reader.file.clone(); a.take_words(file, words) }
+    }
+    if a.path.len() == 0 { return news }
+    let next: Vec<str> = [b.file.clone() for b in a.desk.board.blocks if b.what is .Picture && !a.read.contains(b.file)]
+    if next.len() == 0 { return news }
+    let folder = side(a.path)
+    let known = reads_of(folder)
+    for file in next {
+        if a.read.contains(file) { continue }
+        let changed = if (try std.sys.Fs.stat("$folder/$file")).ok() is .Some(s) { s.modified.ns } else { 0 }
+        let there = false
+        for p in known.pictures { if p.file == file && p.changed == changed { there = true; a.take_words(file, p.words) } }
+        if there { news = true; continue }
+        if Native.words_ask("$folder/$file") != 0 { a.reader = Reader { on: true, path: a.path.clone(), file: file.clone(), changed }; return true }
+        a.take_words(file, "")
+    }
+    news
+}

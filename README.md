@@ -45,6 +45,7 @@ The commands start with those that are of use where you are. The others are foun
 | Enter or double-click, Esc Esc | write in a block, leave it |
 | `r`, or Enter on an arrow | name a block, label an arrow |
 | `o` | write right under the chosen block, for a caption |
+| `/`, then `n` and `N` | search the board: writing, names, labels, and the words in pictures; next, last |
 | `x`, `u`, Ctrl R, Ctrl D, Ctrl A | delete, undo, redo, duplicate, choose all |
 | the hand, or drag with Space, the right or the middle button | move the board |
 | wheel, Shift wheel, arrow keys with nothing chosen | move it too |
@@ -57,6 +58,9 @@ it leads to a new block. `:scale` says what a step of the dots stands for, such 
 
 Blocks you move or widen by hand snap to those around them: edges, middles, and the quarters of their sides, with a line that shows it.
 Hold Ctrl to move freely; `:snap` turns it off.
+
+The words in pictures are read by the text recognition of Windows, on your computer, in the languages Windows has it for. Print and screenshots work
+well, handwriting often does not. What was read is kept in `words.json` beside the pictures.
 
 Marker and highlighter stick to the picture or text they are drawn on. Blocks and pictures are kept in `Name.files` beside `Name.md`.
 
@@ -136,6 +140,7 @@ git push origin v0.0.7          # a tag makes a release on GitHub; it says what 
 | `src/view.blood` | drawing and springs |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
 | `src/saveas.blood` | names and places for notes |
+| `src/find.blood`, `native/emaki_words.c` | searching the board; reading the words in pictures |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |
 | `src/live.blood`, `src/cli.blood`, `src/guide.blood`, `agents/` | how command and app talk; the command; what agents are told |

@@ -62,6 +62,7 @@ pub struct Desk {
     pub agent_who: str = ""
     pub agent_at: u64 = 0
     pub agent_turn: str = ""
+    pub seek: Seek = Seek {}
 }
 pub fn Desk.of(board: Board) -> Desk { Desk { board: board.clone() } }
 
@@ -195,11 +196,11 @@ pub fn App.cut_off(a: App) -> bool {
     }
     x1 > x0 && (((x0 + x1) / 2.0 - a.w / 2.0).abs() > a.w * 0.12 || ((y0 + y1) / 2.0 - a.h / 2.0).abs() > a.h * 0.12)
 }
-/// In a narrow window the bar would lie on the name of the mode, so that line moves up over it.
-pub fn App.foot_up(a: App) -> f32 { if a.desk.shown && a.bar_place().0 < 190.0 { BAR_H + 8.0 } else { 0.0 } }
+/// In a narrow window the bar would lie on the name of the mode, so that line moves up over it. What is searched for needs its room too.
+pub fn App.foot_up(a: App) -> f32 { if a.desk.shown && (a.bar_place().0 < 190.0 || (a.search is .Some(_) && !a.desk.writing)) { BAR_H + 8.0 } else { 0.0 } }
 /// The hint that helps then: beside the bar if there is room, or above it.
 pub const NUDGE_H: f32 = 30.0
-pub fn App.nudged(a: App) -> bool { a.desk.shown && !a.desk.writing && !a.open && !a.still && !a.toast_on && !a.offered() && a.hover < 2 && a.cut_off() }
+pub fn App.nudged(a: App) -> bool { !a.desk.seek.on && a.desk.shown && !a.desk.writing && !a.open && !a.still && !a.toast_on && !a.offered() && a.hover < 2 && a.cut_off() }
 pub fn App.nudge_place(a: App) -> (f32, f32, f32) {
     let w: f32 = 126.0
     let (bx, by, cell) = a.bar_place()
@@ -211,6 +212,7 @@ pub fn App.on_nudge(a: App, x: f32, y: f32) -> bool { if !a.nudged() { return fa
 /// Between the page and the board.
 pub fn App.flip(mut a: App) {
     a.search = .None
+    a.desk.seek.on = false
     if a.desk.shown {
         a.stop_writing()
         let id = a.desk.open
@@ -236,6 +238,7 @@ pub fn App.start_writing(mut a: App, id: u64) {
     a.open_block(id)
     for b in mut a.desk.board.blocks { if b.id == id { b.by = "" } }
     a.desk.writing = true
+    a.desk.seek.on = false
     a.desk.picked = [id]
     a.desk.tool = .Pick
     a.ed.mode = .Insert
@@ -398,7 +401,9 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
         return
     }
     if c == ' ' { a.desk.space = true; return }
-    if c == K_ESC { if a.desk.tool is .Pick { a.desk.picked = [] } else { a.take_tool(.Pick) } }
+    if c == K_ESC && a.desk.seek.on { a.desk.seek.on = false; return }
+    if c == '/' { a.seek_start() } else if c == 'n' { a.seek_step(true) } else if c == 'N' { a.seek_step(false) }
+    else if c == K_ESC { if a.desk.tool is .Pick { a.desk.picked = [] } else { a.take_tool(.Pick) } }
     else if c == '1' { a.take_tool(.Pick) }
     else if c == '2' { a.take_tool(.Write) }
     else if c == '3' { a.take_tool(.Marker) }

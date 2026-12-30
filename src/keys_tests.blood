@@ -147,6 +147,7 @@ test "one key for each tool, and the letters are free" {
     play_keys(mut a, "<esc><c- >")
     for i in 0..TOOLS { play_keys(mut a, "${i + 1}"); assert a.tool_at() == i; let n: u64 = 0; for b in a.keys.binds(.Some('b')) { if b.cmd == Cmd.UseTool(i) { n += 1; assert b.keys == "${i + 1}" } }; assert n == 1 }
     play_keys(mut a, "1vtmneap")
+    assert !a.desk.seek.on
     assert a.desk.tool is .Pick
     // Every key that is told of is told once in its mode.
     let modes: Vec<u8> = ['b', 'n', 'i', 'v', 'o']
