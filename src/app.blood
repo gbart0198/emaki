@@ -537,9 +537,9 @@ pub fn App.typing_spot(a: App) -> (f32, f32, f32, f32) {
 }
 /// Whether what is typed now is writing, for which the system may have accents and other scripts to offer.
 pub fn App.takes_text(a: App) -> bool { a.focused && !a.vol.on && (a.open || a.search is .Some(_) || (!(a.desk.shown && !a.desk.writing) && a.ed.typing())) }
-/// A wheel goes step by step, but fingers on a trackpad glide: only so much of it makes a step.
+/// A wheel goes step by step, but fingers on a Mac's trackpad glide: only so much of it makes a step there.
 priv fn App.whole_turn(mut a: App, dy: f32) -> bool {
-    if dy.abs() >= 30.0 { a.turned = 0.0; return true }
+    if !on_mac() || dy.abs() >= 30.0 { a.turned = 0.0; return true }
     a.turned = if a.turned * dy < 0.0 { dy } else { a.turned + dy }
     if a.turned.abs() < 30.0 { return false }
     a.turned = 0.0
