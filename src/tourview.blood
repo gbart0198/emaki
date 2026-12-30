@@ -1,0 +1,203 @@
+/// Draws the tour: the dark with a lit place in it, the card beside it, and a hand that shows how.
+namespace emaki
+
+priv const TAU: f32 = 6.2831853
+
+/// From 0 to 1 while `t` goes from `from` to `to`, soft at both ends.
+priv fn ease(t: f32, from: f32, to: f32) -> f32 { let u = ui.clamp01((t - from) / (to - from)); u * u * (3.0 - 2.0 * u) }
+
+/// A round frame, `by` further out than `r`.
+priv fn ring(mut v: ui.View<Msg>, r: Area, by: f32, wide: f32, col: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x0 - by, r.y0 - by, r.x1 - r.x0 + by * 2.0, r.y1 - r.y0 + by * 2.0), fill: ui.Color.clear(), radius: 16.0 + by, border_w: wide, border_color: col }) }
+/// How much of something is there that starts `late` milliseconds after the stop.
+priv fn come(t: f32, late: f32) -> f32 { ease(t, late, late + 280.0) }
+/// Where a hand is on its way around: a little more than once, and not quite even.
+priv fn circling(q: f32, mx: f32, my: f32, rx: f32, ry: f32) -> (f32, f32) { let w = q * TAU * 1.04 - 1.9; let r = 1.0 + 0.05 * q; (mx + std.f32.cos(w) * rx * r, my + std.f32.sin(w) * ry * r) }
+
+pub fn draw_tour(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let t = a.tour
+    let on = v.spring("tour", if a.touring() { 1.0 } else { 0.0 }, motion.REFLOW)
+    if on < 0.004 { return }
+    let light = c.bg.r > 0.5
+    let (cx, cy, cw, ch) = a.tour_place()
+    let spot = a.tour_spot()
+    // Without a place to light, the light closes behind the card.
+    let to = spot ?? Area { x0: cx + cw / 2.0, y0: cy + ch / 2.0, x1: cx + cw / 2.0, y1: cy + ch / 2.0 }
+    let x0 = v.spring("tour-x0", to.x0, motion.REFLOW)
+    let y0 = v.spring("tour-y0", to.y0, motion.REFLOW)
+    let x1 = v.spring("tour-x1", to.x1, motion.REFLOW)
+    let y1 = v.spring("tour-y1", to.y1, motion.REFLOW)
+    let lit = v.spring("tour-lit", if spot is .Some(_) { 1.0 } else { 0.0 }, motion.REFLOW)
+    // Where the person looks at the board as a whole, it stays bright.
+    let dark = v.spring("tour-dark", if a.stop() is .Around { 0.0 } else if a.stop() is .Hello | .Bye { 0.72 } else { 0.58 }, motion.REFLOW)
+    let since = (t.now - min(t.since, t.now)).to_f32()
+    let part = (t.now - min(t.part_at, t.now)).to_f32()
+    let rests = part >= TOUR_REST.to_f32()
+    let won = v.spring("tour-won", if t.won > 0 { 1.0 } else { 0.0 }, motion.POP)
+    v.stack("tour-veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        // One very wide border with a round hole in it, a few times over, so that the edge of the light is soft.
+        let shade = if light { rgb(0x1d2226) } else { rgb(0x050608) }
+        let far: f32 = 4000.0
+        let round = 16.0 * lit
+        for i in 0..4u64 {
+            let out = i.to_f32() * 3.0
+            let r = ui.Rect.new(x0 - out - far, y0 - out - far, hi(x1 - x0, 0.0) + (out + far) * 2.0, hi(y1 - y0, 0.0) + (out + far) * 2.0)
+            let _ = v.paint_rect(ui.PaintRect { at: r, fill: ui.Color.clear(), radius: round + out + far, border_w: far, border_color: shade.with_alpha(ui.clamp01(on) * dark * (if light { 0.34 } else { 0.36 })) })
+        }
+        if lit > 0.02 {
+            let r = Area { x0, y0, x1, y1 }
+            let k = ui.clamp01(lit * on)
+            ring(mut v, r, 0.0, 1.5 + won, c.accent.with_alpha(k * ui.clamp01(0.55 + 0.45 * won)))
+            // It calls now and then, and once more when it is done.
+            if !rests && t.won == 0 { let u = (part % 2400.0) / 1500.0; if u < 1.0 { ring(mut v, r, u * 16.0, 1.5, c.accent.with_alpha(k * 0.5 * (1.0 - u))) } }
+            if t.won > 0 { let u = ui.clamp01((t.now - min(t.won, t.now)).to_f32() / 600.0); ring(mut v, r, u * 26.0, 2.5, c.accent.with_alpha(k * 0.9 * (1.0 - u))) }
+        }
+        v.spacer("s", .Fill, .Fill)
+    }
+    if t.won == 0 && !rests && !a.astray() { draw_ghost(mut v, a, c, part, ui.clamp01(on)) }
+    // The card glides from one place to the next; its words come in anew.
+    let x = v.spring("tour-x", cx, motion.REFLOW)
+    let y = v.spring("tour-y", cy, motion.REFLOW)
+    let h = v.spring("tour-h", ch, motion.REFLOW)
+    let far = v.spring("tour-far", t.at.to_f32() / (stops().len() - 1).to_f32(), motion.REFLOW)
+    let face = ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.85 } else { 0.05 })
+    let look = ui.Style { bg: .Some(face), radius: 16.0, clip_children: true, border_w: 1.0, border: .Some(c.text.with_alpha(0.10)), shadow_blur: 54.0, shadow_dy: 20.0, shadow_alpha: if light { 0.24 } else { 0.55 }, opacity: ui.clamp01(on * 1.4), group_opacity: true, scale: 0.95 + 0.05 * on }
+    at(mut v, "tour-card", ui.Rect.new(x, y + (1.0 - on) * 14.0, cw, h), look) { mut v =>
+        let told = a.told()
+        let fresh = lo(since, part)
+        let hello = a.stop() is .Hello
+        // How far along it is.
+        if !hello { block(mut v, 0.0, 0.0, cw, 3.0, c.text.with_alpha(0.08), 0.0); block(mut v, 0.0, 0.0, cw * far, 3.0, c.accent.with_alpha(0.85), 0.0) }
+        if hello {
+            // The scroll opens under its name.
+            let open = ease(since, 200.0, 1100.0)
+            ink(mut v, told.title, TOUR_PAD, 24.0 + (1.0 - come(fresh, 0.0)) * 10.0, 32.0, SERIF, c.text.with_alpha(come(fresh, 0.0)))
+            block(mut v, TOUR_PAD, 80.0, (cw - TOUR_PAD * 2.0) * open, 1.5, c.accent.with_alpha(0.8), 0.75)
+            block(mut v, TOUR_PAD + (cw - TOUR_PAD * 2.0) * open - 2.0, 74.0, 4.0, 13.0, c.accent, 2.0)
+        } else {
+            ink(mut v, told.title, TOUR_PAD, 19.0 + (1.0 - come(fresh, 0.0)) * 8.0, 20.0, SERIF_BOLD, c.text.with_alpha(come(fresh, 0.0)))
+        }
+        // The tick, when it is done.
+        if won > 0.01 {
+            let (mx, my) = (cw - TOUR_PAD - 11.0, 32.0f32)
+            let r = 12.0 * won
+            block(mut v, mx - r, my - r, r * 2.0, r * 2.0, c.accent, r)
+            v.tris(ink_mesh([(mx - 5.0 * won, my + 0.5 * won), (mx - 1.5 * won, my + 4.0 * won), (mx + 5.0 * won, my - 4.0 * won)], 0.0, 0.0, 1.0, 2.2, face, true).view_of())
+        }
+        let words = come(fresh, if hello { 350.0 } else { 90.0 })
+        if t.page_for == tour_words(a) { set_words(mut v, t.page, c, TOUR_PAD, a.tour_head() + (1.0 - words) * 8.0, 1.0, h, words, face) }
+        if told.keys.len() > 0 { tour_caps(mut v, told.keys, TOUR_PAD, a.tour_keys_y() + (1.0 - come(fresh, 170.0)) * 8.0, c, come(fresh, 170.0), if rests { 0.0 } else { part }, won) }
+        let buttons = come(fresh, if hello { 600.0 } else { 220.0 })
+        let all = a.tour_spots()
+        let asks = a.stop().asks()
+        for i in 0..all.len() {
+            let s = all[i]
+            let over = t.hover == i + 1
+            if s.large {
+                let first = if asks { i == t.sel } else { i == 0 }
+                block(mut v, s.x, s.y, s.w, PILL_H, (if first { c.accent } else { c.text }).with_alpha(buttons * (if first { if over { 0.40 } else { 0.28 } } else if over { 0.14 } else { 0.07 })), PILL_H / 2.0)
+                let f = ui.Font.sized(13.5, ui.FACE_REGULAR)
+                ink(mut v, s.words, s.x + (s.w - v.measure_text(s.words, f)) / 2.0, s.y + 6.5, 13.5, ui.FACE_REGULAR, c.text.with_alpha(buttons))
+            } else {
+                let col = (if over { c.text } else { c.muted }).with_alpha(buttons)
+                ink(mut v, s.words, s.x, s.y, 12.5, ui.FACE_REGULAR, col)
+                if s.does is .Skip { let _ = caps(mut v, "F1", s.x + v.measure_text(s.words, ui.Font.sized(12.5, ui.FACE_REGULAR)) + 9.0, s.y - 2.0, c, buttons * 0.8, true) }
+            }
+        }
+    }
+}
+
+/// What the words of the card are set from.
+pub fn tour_words(a: App) -> str { "${a.tour_wide().to_u64()}|${a.told().words}" }
+
+/// Keys to press, large, and pressed one after the other as a hand would. Words in small letters stand between them.
+priv fn tour_caps(mut v: ui.View<Msg>, keys: str, x: f32, y: f32, c: Inks, al: f32, t: f32, won: f32) {
+    let f = ui.Font.sized(14.0, MONO)
+    let left = x
+    let i: u64 = 0
+    let u = t % 2600.0
+    for k in keys.split(" ") {
+        let b = k.byte(0)
+        if k.len() > 1 && b >= 'a' && b <= 'z' {
+            let small = ui.Font.sized(14.0, SERIF_ITALIC)
+            ink(mut v, k, left + 3.0, y + 5.5, 14.0, SERIF_ITALIC, c.muted.with_alpha(al))
+            left += v.measure_text(k, small) + 12.0
+            continue
+        }
+        let w = hi(v.measure_text(k, f) + 20.0, 32.0)
+        let from = 700.0 + i.to_f32() * 170.0
+        let down = hi(if t > 0.0 { ease(u, from, from + 90.0) * (1.0 - ease(u, 1500.0, 1650.0)) } else { 0.0 }, ui.clamp01(won))
+        let edge = ui.Color.mix_srgb(ui.Color.mix_srgb(c.panel, c.text, 0.28), c.accent, 0.7 * down)
+        // The key sinks onto its edge.
+        block(mut v, left, y + 2.0 * down, w, 32.0 - 2.0 * down, edge.with_alpha(al), 8.0)
+        block(mut v, left + 1.0, y + 1.0 + 2.0 * down, w - 2.0, 28.0, ui.Color.mix_srgb(ui.Color.mix_srgb(c.panel, c.bg, 0.35), c.accent, 0.24 * down).with_alpha(al), 7.0)
+        ink(mut v, k, left + (w - v.measure_text(k, f)) / 2.0, y + 5.5 + 2.0 * down, 14.0, MONO, c.text.with_alpha(al))
+        left += w + 6.0
+        i += 1
+    }
+}
+
+/// An arrow with a light edge, a touch smaller while pressed.
+pub fn draw_pointer(mut v: ui.View<Msg>, x: f32, y: f32, press: f32, al: f32) {
+    let k = 1.0 - 0.12 * press
+    let shape = [(0.0f32, 0.0f32), (0.0, 17.0), (4.2, 13.2), (7.2, 19.6), (10.0, 18.3), (7.1, 12.1), (12.4, 11.8)]
+    let line: Vec<(f32, f32)> = []
+    for p in shape { line.push((x + p.0 * k, y + p.1 * k)) }
+    line.push((x, y))
+    v.tris(ink_mesh(line, 0.0, 0.0, 1.0, 3.2, ui.Color.from_rgb(0xffffff, al), true).view_of())
+    for t in [(0u64, 1u64, 2u64), (0, 2, 5), (0, 5, 6), (2, 3, 4), (2, 4, 5)] {
+        let (p, q, r) = (shape[t.0], shape[t.1], shape[t.2])
+        v.tri(ui.engine.tri_solid(x + p.0 * k, y + p.1 * k, x + q.0 * k, y + q.1 * k, x + r.0 * k, y + r.1 * k, ui.Color.from_rgb(0x15171b, al), 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
+    }
+}
+
+/// On the board a hand shows how, until the person's own is at it.
+priv fn draw_ghost(mut v: ui.View<Msg>, a: App, c: Inks, t: f32, al: f32) {
+    let s = a.stop()
+    if !(a.desk.act is .None) || !((s is .Circle | .Arrow && a.tour.part == 1) || s is .Picture | .Around) { return }
+    let every: f32 = 3200.0
+    let u = t % every
+    // It comes, does it, and goes.
+    let seen = ease(u, 100.0, 400.0) * (1.0 - ease(u, 2700.0, 3100.0)) * al
+    if seen < 0.01 { return }
+    let go = ease(u, 600.0, 2100.0)
+    let held = ease(u, 480.0, 600.0) * (1.0 - ease(u, 2150.0, 2280.0))
+    v.stack("tour-ghost", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let blocks = a.tour_blocks()
+        if s is .Circle && blocks.len() > 0 {
+            let b = blocks[0]
+            let (mx, my) = ((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0)
+            let (rx, ry) = (lo((b.x1 - b.x0) * 0.34, 150.0), lo((b.y1 - b.y0) * 0.36, 110.0))
+            if go > 0.01 {
+                let line: Vec<(f32, f32)> = []
+                for i in 0..49u64 { line.push(circling(go * i.to_f32() / 48.0, mx, my, rx, ry)) }
+                v.tris(ink_mesh(line, 0.0, 0.0, 1.0, 3.4, pen(c, a.desk.color).with_alpha(seen * 0.7), true).view_of())
+            }
+            let p = circling(go, mx, my, rx, ry)
+            draw_pointer(mut v, p.0, p.1, held, seen)
+        } else if s is .Arrow && blocks.len() > 0 {
+            let from = blocks[0]
+            let (fx, fy) = ((from.x0 + from.x1) / 2.0, (from.y0 + from.y1) / 2.0)
+            let (tx, ty) = if blocks.len() > 1 { let b = blocks[1]; ((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0) } else { (from.x1 + 130.0, fy) }
+            let (px, py) = (fx + (tx - fx) * go, fy + (ty - fy) * go - std.f32.sin(go * TAU / 2.0) * 26.0)
+            if go > 0.03 {
+                let line: Vec<(f32, f32)> = []
+                for i in 0..25u64 { let q = go * i.to_f32() / 24.0; line.push((fx + (tx - fx) * q, fy + (ty - fy) * q - std.f32.sin(q * TAU / 2.0) * 26.0)) }
+                arrow_line(mut v, line, 1.0, c.accent.with_alpha(seen * 0.85), 2.6)
+            }
+            draw_pointer(mut v, px, py, held, seen)
+        } else if s is .Picture {
+            // A picture carried in from the side.
+            let (px, py) = (a.w - 30.0 - (a.w * 0.26) * go, a.h * 0.20 + a.h * 0.12 * go)
+            let drop = ease(u, 2150.0, 2280.0)
+            let (w, h) = (104.0 + 10.0 * drop, 70.0 + 7.0 * drop)
+            let (x, y) = (px - w / 2.0, py - h / 2.0)
+            block(mut v, x, y, w, h, rgb(0x4b5a78).with_alpha(seen * 0.92), 9.0)
+            block(mut v, x + w * 0.66, y + 13.0, 15.0, 15.0, rgb(0xf6ead2).with_alpha(seen), 7.5)
+            block(mut v, x, y + h * 0.62, w, h * 0.38, rgb(0x28344d).with_alpha(seen), 9.0)
+            draw_pointer(mut v, px + 14.0, py + 12.0, held, seen)
+        } else if s is .Around {
+            draw_pointer(mut v, a.w * 0.5 - 120.0 * (go - 0.5), a.h * 0.5 + 30.0 * (go - 0.5), held, seen * 0.9)
+        }
+        v.spacer("s", .Fill, .Fill)
+    }
+}

@@ -1,0 +1,28 @@
+01-hello|1600|<size 1060 720><esc>:tour<cr>
+02-write|1900|<cr>
+03-writing|900|# My first note
+04-done|350|<cr>
+05-page|1500|
+06-typing|2600|<c-e>
+07-tick|4200|
+08-ticked|500|<c-cr>
+09-another|1900|
+10-find|2200|<c-n>
+11-choose|1200|<c-p>
+12-chosen|2200|first<cr>
+13-command|1300|:
+14-paper|900|paper
+15-vim|2600|<cr>
+16-ask|1700|<cr>
+17-say|1200|<c-j>
+18-setup|1700|<esc>
+19-board|1700|<cr>
+20-picture|2700|<c- >
+21-sampled|3500|<down 457 562><up-button>
+22-circle|1500|
+23-marker|1700|3
+24-arrow|2300|<down 700 250><to 760 240><to 790 280><to 740 320><to 690 290><to 700 250><up-button>
+25-arrowing|1700|6
+26-around|2000|<f1>
+27-bye|1500|<f1>
+28-end|900|<cr>

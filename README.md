@@ -37,6 +37,8 @@ until then a note is called after the day and the time. `:folder` shows where a 
 | Ctrl Enter | tick a task |
 | Ctrl + and Ctrl −, F11 | larger, smaller: the text of the page, or the whole board; full screen |
 
+The first time Emaki opens it shows you around: one thing at a time, and it waits until you have done it. F1 skips a step, and `:tour` plays it again, in a new note.
+
 The commands start with those that are of use where you are. The others are found by typing, or with **Show all commands** at the end of the list:
 `:sounds` chooses a typing sound and plays it as you walk the list, `:volume` opens a slider for how loud it is, `:mute` turns it
 off and on, `:theme` shows the themes, `:date` writes today's date, `:copy` copies the whole note. `:keybinds` shows every key.
@@ -157,6 +159,7 @@ git push origin v0.0.8          # a tag makes a release on GitHub; it says what 
 | `src/view.blood`, `src/volume.blood` | drawing and springs; the volume slider |
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
 | `src/saveas.blood` | names and places for notes |
+| `src/tour.blood`, `src/tourview.blood` | the tour of the first start: its stops and what they wait for; drawing it |
 | `src/find.blood`, `native/emaki_words.c` | searching the board; reading the words in pictures |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |

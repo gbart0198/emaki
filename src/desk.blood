@@ -202,7 +202,7 @@ pub fn App.cut_off(a: App) -> bool {
 pub fn App.foot_up(a: App) -> f32 { if a.desk.shown && (a.bar_place().0 < 190.0 || (a.search is .Some(_) && !a.desk.writing)) { BAR_H + 8.0 } else { 0.0 } }
 /// The hint that helps then: beside the bar if there is room, or above it.
 pub const NUDGE_H: f32 = 30.0
-pub fn App.nudged(a: App) -> bool { !a.desk.seek.on && a.desk.shown && !a.desk.writing && !a.open && !a.still && !a.toast_on && !a.offered() && a.hover < 2 && a.cut_off() }
+pub fn App.nudged(a: App) -> bool { !a.tour.on && !a.desk.seek.on && a.desk.shown && !a.desk.writing && !a.open && !a.still && !a.toast_on && !a.offered() && a.hover < 2 && a.cut_off() }
 pub fn App.nudge_place(a: App) -> (f32, f32, f32) {
     let w: f32 = 126.0
     let (bx, by, cell) = a.bar_place()

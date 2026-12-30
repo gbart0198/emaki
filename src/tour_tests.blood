@@ -1,0 +1,176 @@
+namespace emaki
+
+/// Lets time go by, and does the part of the main loop that matters here: another note is loaded.
+fn wait(mut a: App, mut now: u64, ms: u64) {
+    let end = now + ms
+    while now < end {
+        for o in std.mem.replace(mut a.out, []) { if o is .Load(p) { a.busy = false; a.show(p, if p.len() > 0 { "# Hello\n\nthere" } else { "" }, .None) } }
+        now += 20
+        let _ = a.tour_step(now)
+    }
+}
+fn begun() -> App { let a = App.new(); let _ = a.tour_step(1000); a.start_tour(); a }
+
+test "the tour goes on when each thing is done, to its end" {
+    let a = begun()
+    let now: u64 = 1000
+    wait(mut a, mut now, 3000)
+    // It waits, and takes the keys meanwhile.
+    assert a.stop() is .Hello
+    play_keys(mut a, "abc<c-n>")
+    assert a.ed.is_empty() && a.path.len() == 0
+    play_keys(mut a, "<cr>")
+    assert a.stop() is .Write
+    play_keys(mut a, "Hello<cr>")
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Write
+    play_keys(mut a, "# Hello<cr>")
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Page
+    play_keys(mut a, "<c-e>")
+    wait(mut a, mut now, 9000)
+    assert a.stop() is .Tick
+    assert a.tour.typing.len() == 0
+    assert a.ed.lines[a.ed.lines.len() - 1] == "- [ ] tick this off"
+    a.update(.Key { k: Key { ch: K_ENTER, ctrl: true }, shift: false, alt: false })
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Another
+    assert !a.split
+    play_keys(mut a, "<c-n>")
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Find
+    play_keys(mut a, "<c-p>")
+    wait(mut a, mut now, 400)
+    assert a.stop() is .Choose
+    // Closing the list goes back to opening it.
+    play_keys(mut a, "<esc>")
+    wait(mut a, mut now, 400)
+    assert a.stop() is .Find
+    play_keys(mut a, "<c-p>")
+    wait(mut a, mut now, 400)
+    a.notes = [Note { path: "C:/n/a.md", title: "Hello", when: "" }]
+    play_keys(mut a, "hel<cr>")
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Commands
+    assert a.path == "C:/n/a.md"
+    play_keys(mut a, ":")
+    wait(mut a, mut now, 400)
+    assert a.stop() is .Command
+    play_keys(mut a, "paper<cr>")
+    wait(mut a, mut now, 2000)
+    assert a.theme is .Paper
+    assert a.stop() is .Vim
+    // The other answer, chosen by the arrows.
+    play_keys(mut a, "<down><cr>")
+    wait(mut a, mut now, 2000)
+    assert !a.vim
+    assert a.stop() is .Ask
+    play_keys(mut a, "<c-j>")
+    wait(mut a, mut now, 400)
+    assert a.stop() is .Say
+    play_keys(mut a, "<esc>")
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Setup
+    // The list of harnesses comes and goes; the question stays.
+    a.run(.Harness)
+    assert !a.touring()
+    play_keys(mut a, "<esc><cr>")
+    assert a.stop() is .Board
+    play_keys(mut a, "<c- >")
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Picture
+    a.add_picture("p.png", 400.0, 300.0, 700.0, 0.0)
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Circle
+    play_keys(mut a, "3")
+    wait(mut a, mut now, 40)
+    assert a.tour.part == 1
+    a.update(.Down { x: 500.0, y: 300.0, clicks: 1 })
+    a.update(.Move { x: 540.0, y: 330.0 })
+    wait(mut a, mut now, 2000)
+    // Not before the hand lets go.
+    assert a.stop() is .Circle
+    a.update(.Lift)
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Arrow
+    play_keys(mut a, "6")
+    let all = a.tour_blocks()
+    assert all.len() == 2
+    a.update(.Down { x: (all[0].x0 + all[0].x1) / 2.0, y: (all[0].y0 + all[0].y1) / 2.0, clicks: 1 })
+    a.update(.Move { x: (all[1].x0 + all[1].x1) / 2.0, y: (all[1].y0 + all[1].y1) / 2.0 })
+    a.update(.Lift)
+    wait(mut a, mut now, 2000)
+    assert a.desk.board.arrows.len() == 1
+    assert a.stop() is .Around
+    a.update(.Wheel { x: 400.0, dy: -300.0, y: 300.0, ctrl: true })
+    wait(mut a, mut now, 2000)
+    assert a.stop() is .Bye
+    play_keys(mut a, "<cr>")
+    assert !a.tour.on
+    assert a.toured
+}
+
+test "every stop can be passed, and the tour can be left anywhere" {
+    let a = begun()
+    let now: u64 = 1000
+    play_keys(mut a, "<cr>")
+    let seen: u64 = 0
+    while a.tour.on && seen < 40 {
+        seen += 1
+        wait(mut a, mut now, 200)
+        // Everything it draws has a place in the window, whatever its size.
+        for size in [(1060.0f32, 720.0f32), (380.0, 320.0), (1900.0, 1000.0)] {
+            a.update(.Size { w: size.0, h: size.1, focused: true })
+            let (x, _, w, h) = a.tour_place()
+            assert x >= 0.0 && x + w <= a.w && h > 0.0
+            for s in a.tour_spots() { assert s.x >= 0.0 && s.x + s.w <= w && s.y + PILL_H <= h + 14.0 }
+        }
+        if a.stop().asks() { play_keys(mut a, "<cr>") } else { a.update(.Key { k: Key { ch: f_key(1) }, shift: false, alt: false }) }
+    }
+    assert !a.tour.on
+    // The two that go on in a list are passed with it.
+    assert seen == 15
+    let b = begun()
+    play_keys(mut b, "<esc>")
+    assert !b.tour.on
+    assert b.toured
+}
+
+test "whoever writes while the tour writes gets the rest at once" {
+    let a = begun()
+    let now: u64 = 1000
+    play_keys(mut a, "<cr>")
+    a.tour_to(3)
+    wait(mut a, mut now, 900)
+    assert a.tour.typing.len() > 0
+    play_keys(mut a, "!")
+    assert a.tour.typing.len() == 0
+    assert a.ed.lines[a.ed.lines.len() - 1] == "- [ ] tick this off!"
+}
+
+test "the tour never writes into a note that is there" {
+    let a = App.new()
+    let now: u64 = 1000
+    play_keys(mut a, "mine")
+    a.start_tour()
+    assert a.busy
+    // It could not be saved, so it stays open.
+    a.out = []
+    a.busy = false
+    play_keys(mut a, "<cr>")
+    wait(mut a, mut now, 2000)
+    assert !a.tour.on
+    assert a.ed.text() == "mine"
+}
+
+test "it comes by itself only once" {
+    let a = App.new()
+    assert !a.toured
+    // Settings from before there was a tour are those of somebody who knows Emaki.
+    a.apply_settings((try std.json.decode<Settings>("{\"theme\":\"paper\"}")).ok() ?? Settings { toured: false })
+    assert a.toured
+    let b = begun()
+    assert !b.settings().toured
+    play_keys(mut b, "<cr>")
+    assert b.settings().toured
+}
