@@ -26,6 +26,8 @@ pub struct Desk {
     /// Whether the board shows, or the page of one block.
     pub shown: bool = false
     pub picked: Vec<u64> = []
+    /// The row or column that steps from block to block keep to.
+    pub lane: Lane = Lane {}
     /// Writing in the open block, on the board.
     pub writing: bool = false
     /// The block whose text is in the editor.
@@ -361,29 +363,6 @@ priv fn App.twice(mut a: App) {
     a.desk.picked = new
 }
 
-/// The nearest block to the left, below and so on.
-priv fn App.step_pick(mut a: App, dx: f32, dy: f32) {
-    let from: Option<u64> = if a.desk.picked.len() > 0 { a.desk.board.at(a.desk.picked[a.desk.picked.len() - 1]) } else { .None }
-    let (fx, fy) = if from is .Some(i) { let b = a.desk.board.blocks[i]; (b.x + b.w / 2.0, b.y + a.high(b) / 2.0) } else { (a.desk.x, a.desk.y) }
-    let best: Option<(f32, u64)> = .None
-    for b in a.desk.board.blocks {
-        if !a.there(b) || a.is_picked(b.id) { continue }
-        let (ex, ey) = (b.x + b.w / 2.0 - fx, b.y + a.high(b) / 2.0 - fy)
-        let ahead = ex * dx + ey * dy
-        let aside = (ex * dy).abs() + (ey * dx).abs()
-        if from is .Some(_) && ahead <= 1.0 { continue }
-        let far = ahead.abs() + aside * 2.0
-        if best is .Some(q) { if far < q.0 { best = .Some((far, b.id)) } } else { best = .Some((far, b.id)) }
-    }
-    if best is .Some(q) {
-        a.desk.picked = [q.1]
-        // Into view, if it is not.
-        let b = a.desk.board.blocks[a.desk.board.at(q.1) ?? 0]
-        let (cx, cy) = (b.x + b.w / 2.0, b.y + lo(a.high(b), 300.0) / 2.0)
-        let (sx, sy) = ((cx - a.desk.x) * a.desk.zoom + a.w / 2.0, (cy - a.desk.y) * a.desk.zoom + a.h / 2.0)
-        if sx < 60.0 || sx > a.w - 60.0 || sy < 60.0 || sy > a.h - 120.0 { a.desk.x = cx; a.desk.y = cy; a.desk.glide = true }
-    }
-}
 priv fn App.nudge(mut a: App, dx: f32, dy: f32) {
     // With nothing chosen the view moves instead, that way.
     if a.desk.picked.len() == 0 { a.desk.x += dx * 7.5 / a.desk.zoom; a.desk.y += dy * 7.5 / a.desk.zoom; a.desk.glide = true; return }
@@ -419,8 +398,8 @@ pub fn App.desk_key(mut a: App, k: Key, shift: bool) {
     else if c == 'u' { a.board_undo(true) }
     else if c == '0' { a.see_everything() } else if c == 'z' { a.see_all() }
     else if c == ':' { a.start_launch(true) }
-    else if c == 'h' { a.step_pick(-1.0, 0.0) } else if c == 'l' { a.step_pick(1.0, 0.0) }
-    else if c == 'k' { a.step_pick(0.0, -1.0) } else if c == 'j' { a.step_pick(0.0, 1.0) }
+    else if c == 'h' { a.step_pick(.Left) } else if c == 'l' { a.step_pick(.Right) }
+    else if c == 'k' { a.step_pick(.Up) } else if c == 'j' { a.step_pick(.Down) }
     else if c == 'H' || c == K_LEFT { a.nudge(-12.0, 0.0) } else if c == 'L' || c == K_RIGHT { a.nudge(12.0, 0.0) }
     else if c == 'K' || c == K_UP { a.nudge(0.0, -12.0) } else if c == 'J' || c == K_DOWN { a.nudge(0.0, 12.0) }
     else if c == 'i' || c == K_ENTER {

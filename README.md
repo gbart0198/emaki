@@ -175,6 +175,7 @@ git push origin v0.0.10         # a tag makes a release on GitHub; it says what 
 | `src/board.blood`, `src/desk.blood`, `src/boardview.blood` | blocks and ink; tools and gestures; drawing the board |
 | `src/saveas.blood` | names and places for notes |
 | `src/tour.blood`, `src/tourview.blood` | the tour of the first start: its stops and what they wait for; drawing it |
+| `src/steps.blood` | which block `h j k l` lead to on the board |
 | `src/find.blood`, `native/emaki_words.c` | searching the board; reading the words in pictures |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |

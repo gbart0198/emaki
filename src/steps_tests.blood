@@ -1,0 +1,78 @@
+namespace emaki
+
+fn seat(id: u64, x: f32, y: f32, w: f32, h: f32) -> Seat { Seat { id, at: Area { x0: x, y0: y, x1: x + w, y1: y + h } } }
+/// The block a step from the middle of block `id` leads to, 0 for none.
+fn step_from(all: Vec<Seat>, id: u64, w: Way) -> u64 {
+    for s in all { if s.id == id { return step_to(all, s, w, if w is .Left | .Right { (s.at.y0 + s.at.y1) / 2.0 } else { (s.at.x0 + s.at.x1) / 2.0 }) ?? 0 } }
+    0
+}
+/// A board with a picture at each place, looked at from its middle.
+fn board_with(all: Vec<Seat>) -> App {
+    let a = App.new()
+    play_keys(mut a, "<esc><c- >")
+    a.w = 4000.0; a.h = 4000.0; a.desk.x = 0.0; a.desk.y = 0.0; a.desk.zoom = 1.0
+    for s in all { let _ = a.desk.board.add(Block { id: 0, what: .Picture, x: s.at.x0, y: s.at.y0, w: s.at.x1 - s.at.x0, h: s.at.y1 - s.at.y0, base: 100.0, file: "p" }) }
+    a
+}
+
+test "a tall note beside a small card is beside it, not below" {
+    let all: Vec<Seat> = [seat(1, 0.0, 0.0, 560.0, 1200.0), seat(2, 600.0, 0.0, 300.0, 100.0), seat(3, 600.0, 140.0, 300.0, 100.0)]
+    assert step_from(all, 2, .Down) == 3
+    assert step_from(all, 2, .Left) == 1
+    assert step_from(all, 3, .Down) == 0
+    assert step_from(all, 3, .Up) == 2
+}
+
+test "what is straight ahead comes before what is aslant, unless it is far" {
+    // A row with a gap stays a row.
+    let all: Vec<Seat> = [seat(1, 0.0, 0.0, 300.0, 100.0), seat(2, 672.0, 0.0, 300.0, 100.0), seat(3, 336.0, 136.0, 300.0, 100.0)]
+    assert step_from(all, 1, .Right) == 2
+    let far: Vec<Seat> = [seat(1, 0.0, 0.0, 300.0, 100.0), seat(2, 2000.0, 0.0, 300.0, 100.0), seat(3, 360.0, 136.0, 300.0, 100.0)]
+    assert step_from(far, 1, .Right) == 3
+}
+
+test "a block aslant is found by either key when nothing else is there" {
+    let all: Vec<Seat> = [seat(1, 0.0, 0.0, 300.0, 100.0), seat(2, 400.0, 220.0, 300.0, 100.0)]
+    assert step_from(all, 1, .Down) == 2 && step_from(all, 1, .Right) == 2
+    assert step_from(all, 2, .Up) == 1 && step_from(all, 2, .Left) == 1
+    assert step_from(all, 1, .Up) == 0 && step_from(all, 1, .Left) == 0
+    // One far below and hardly to the side is not to the right.
+    assert step_from([seat(1, 0.0, 0.0, 300.0, 100.0), seat(2, 320.0, 900.0, 300.0, 100.0)], 1, .Right) == 0
+}
+
+test "blocks on top of each other can be left again" {
+    let all: Vec<Seat> = [seat(1, 0.0, 0.0, 300.0, 300.0), seat(2, 100.0, 100.0, 100.0, 100.0), seat(3, 400.0, 0.0, 300.0, 300.0)]
+    let at: u64 = 1
+    for _ in 0..4 { let n = step_from(all, at, .Right); if n > 0 { at = n } }
+    assert at == 3
+}
+
+test "steps keep to their row past a tall block, and come back the same way" {
+    // Blocks 2 to 7: three cards, a tall one, and two cards behind it.
+    let a = board_with([seat(0, -900.0, -400.0, 300.0, 100.0), seat(0, -900.0, 0.0, 300.0, 100.0), seat(0, -900.0, 400.0, 300.0, 100.0), seat(0, -500.0, -450.0, 400.0, 1000.0), seat(0, 0.0, -400.0, 300.0, 100.0), seat(0, 0.0, 400.0, 300.0, 100.0)])
+    for q in [(2u64, 6u64), (4, 7)] {
+        a.desk.picked = [q.0]
+        play_keys(mut a, "l")
+        assert a.desk.picked == [5u64]
+        play_keys(mut a, "l")
+        assert a.desk.picked == [q.1]
+        play_keys(mut a, "hh")
+        assert a.desk.picked == [q.0]
+    }
+    // Chosen in another way, it begins in the middle.
+    a.desk.picked = [5]
+    a.desk.lane = Lane {}
+    play_keys(mut a, "h")
+    assert a.desk.picked == [3u64]
+    // Nothing further that way: what is chosen stays.
+    play_keys(mut a, "h")
+    assert a.desk.picked == [3u64]
+}
+
+test "the first step takes the block nearest to the middle of the window" {
+    for k in ["h", "j", "k", "l"] {
+        let a = board_with([seat(0, 300.0, 300.0, 300.0, 100.0), seat(0, -100.0, 60.0, 300.0, 100.0), seat(0, -900.0, 0.0, 300.0, 100.0)])
+        play_keys(mut a, k)
+        assert a.desk.picked == [3u64]
+    }
+}

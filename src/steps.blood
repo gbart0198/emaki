@@ -1,0 +1,101 @@
+/// Going from block to block by keys: which one lies to the left, below and so on. It goes by the edges of blocks and the room
+/// between them, as the eye does, and not by their middles: a small card beside a tall note is beside it, however long the note is.
+namespace emaki
+
+@derive(Copy, Eq) pub enum Way { Left, Right, Up, Down }
+
+/// A block and where it is.
+@derive(Copy) pub struct Seat { pub id: u64, pub at: Area }
+
+/// The height that steps to the side keep to, or the place across that steps up and down keep to, as Vim's cursor keeps its
+/// column: past a tall block one goes on in the row one came from. It counts only from the block the last step led to.
+@derive(Copy) pub struct Lane { pub id: u64 = 0, pub level: bool = false, pub to: f32 = 0.0 }
+
+/// Turned so that the way goes up in numbers: where it begins and ends that way, and across.
+@derive(Copy) priv struct Turned { near: f32, far: f32, low: f32, high: f32 }
+priv fn turned(a: Area, w: Way) -> Turned {
+    match w {
+        .Right => Turned { near: a.x0, far: a.x1, low: a.y0, high: a.y1 }
+        .Left => Turned { near: 0.0 - a.x1, far: 0.0 - a.x0, low: a.y0, high: a.y1 }
+        .Down => Turned { near: a.y0, far: a.y1, low: a.x0, high: a.x1 }
+        .Up => Turned { near: 0.0 - a.y1, far: 0.0 - a.y0, low: a.x0, high: a.x1 }
+    }
+}
+
+/// How a block lies: 2 in this direction, 1 more to the side but still this way, 0 elsewhere. Every block lies in one direction
+/// from another, where the room between them is widest, and the other way round from there.
+priv fn lies(from: Seat, to: Seat, w: Way) -> u8 {
+    let (f, t) = (turned(from.at, w), turned(to.at, w))
+    let (ahead, behind) = (t.near - f.far, f.near - t.far)
+    let side = hi(t.low - f.high, f.low - t.high)
+    // One exactly on the other: the numbers of the blocks decide, or the same key would go to and fro between them.
+    if ahead < behind || (ahead == behind && (to.id > from.id) != (w is .Right | .Down)) { return 0 }
+    if ahead >= side { 2 } else if ahead > 0.0 && side <= ahead * 3.0 { 1 } else { 0 }
+}
+
+/// The block a step leads to from `from`, keeping to `lane` across. Nothing when there is none that way.
+pub fn step_to(all: Vec<Seat>, from: Seat, w: Way, lane: f32) -> Option<u64> {
+    let f = turned(from.at, w)
+    let best: Option<(u8, f32, u64)> = .None
+    for s in all {
+        if s.id == from.id { continue }
+        let how = lies(from, s, w)
+        if how == 0 { continue }
+        let t = turned(s.at, w)
+        let side = hi(hi(t.low - f.high, f.low - t.high), 0.0)
+        let off = hi(hi(t.low - lane, lane - t.high), 0.0)
+        // What is straight ahead comes before what is not, unless it is more than a card further away.
+        let far = hi(t.near - f.far, 0.0) + side * 2.0 + off * 0.5 + (if side > 0.0 { CARD_W } else { 0.0 })
+        if best is .Some(b) { if how < b.0 || (how == b.0 && far >= b.1) { continue } }
+        best = .Some((how, far, s.id))
+    }
+    if best is .Some(b) { .Some(b.2) } else { .None }
+}
+
+/// The block nearest to a point, for the first step.
+priv fn nearest(all: Vec<Seat>, x: f32, y: f32) -> Option<u64> {
+    let best: Option<(f32, u64)> = .None
+    for s in all {
+        let (dx, dy) = (hi(hi(s.at.x0 - x, x - s.at.x1), 0.0), hi(hi(s.at.y0 - y, y - s.at.y1), 0.0))
+        // Of several under the point, the one it is most in the middle of.
+        let far = std.f32.sqrt(dx * dx + dy * dy) + 0.01 * (((s.at.x0 + s.at.x1) / 2.0 - x).abs() + ((s.at.y0 + s.at.y1) / 2.0 - y).abs())
+        if best is .Some(b) && far >= b.0 { continue }
+        best = .Some((far, s.id))
+    }
+    if best is .Some(b) { .Some(b.1) } else { .None }
+}
+
+/// The middle of `low..high`, or of the part of it that is in sight.
+priv fn middle(low: f32, high: f32, from: f32, to: f32) -> f32 {
+    let (a, b) = (hi(low, from), lo(high, to))
+    if a < b { (a + b) / 2.0 } else { (low + high) / 2.0 }
+}
+
+/// Chooses the next block that way. With nothing chosen it begins with the one nearest to the middle of the window.
+pub fn App.step_pick(mut a: App, w: Way) {
+    let all: Vec<Seat> = []
+    for b in a.desk.board.blocks { if a.there(b) { all.push(Seat { id: b.id, at: Area { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + a.high(b) } }) } }
+    let from: Option<Seat> = .None
+    if a.desk.picked.len() > 0 { let id = a.desk.picked[a.desk.picked.len() - 1]; for s in all { if s.id == id { from = .Some(s) } } }
+    let level = w is .Left | .Right
+    let next: Option<u64> = .None
+    let keep: Option<f32> = .None
+    if from is .Some(f) {
+        let (x0, y0) = a.to_board(0.0, 0.0)
+        let (x1, y1) = a.to_board(a.w, a.h)
+        let lane = if a.desk.lane.id == f.id && a.desk.lane.level == level { a.desk.lane.to } else if level { middle(f.at.y0, f.at.y1, y0, y1) } else { middle(f.at.x0, f.at.x1, x0, x1) }
+        // Others that are chosen with it are no step away.
+        let picked = a.desk.picked.clone()
+        next = step_to(all.filter { s => s.id == f.id || !picked.contains(s.id) }, f, w, lane)
+        keep = .Some(lane)
+    } else { next = nearest(all, a.desk.x, a.desk.y) }
+    let .Some(id) = next else { return }
+    a.desk.picked = [id]
+    let .Some(r) = a.area(id) else { return }
+    // A step aslant changes the lane to where it led.
+    a.desk.lane = if keep is .Some(l) { Lane { id, level, to: if level { lo(hi(l, r.y0), r.y1) } else { lo(hi(l, r.x0), r.x1) } } } else { Lane {} }
+    // Into view, if it is not.
+    let (cx, cy) = ((r.x0 + r.x1) / 2.0, r.y0 + lo(r.y1 - r.y0, 300.0) / 2.0)
+    let (sx, sy) = ((cx - a.desk.x) * a.desk.zoom + a.w / 2.0, (cy - a.desk.y) * a.desk.zoom + a.h / 2.0)
+    if sx < 60.0 || sx > a.w - 60.0 || sy < 60.0 || sy > a.h - 120.0 { a.desk.x = cx; a.desk.y = cy; a.desk.glide = true }
+}
