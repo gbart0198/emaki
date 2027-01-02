@@ -1,0 +1,75 @@
+namespace emaki
+
+test "going on is the default, and kept in the settings" {
+    let a = App.new()
+    assert a.go_on
+    assert Settings {}.go_on
+    a.run(.GoOn)
+    assert !a.go_on
+    assert a.settings().go_on == false
+    let b = App.new()
+    b.apply_settings(a.settings())
+    assert !b.go_on
+}
+
+test "the same harness in the same folder goes on with the same conversation" {
+    let a = App.new()
+    a.go_on = true
+    let first = a.talk_for(CLAUDE, "/p", "1")
+    assert first.on && !first.begun
+    assert talk_words(CLAUDE, first).starts_with(" --session-id ")
+    a.talked(true, "")
+    let next = a.talk_for(CLAUDE, "/p", "2")
+    assert next.id == first.id && next.begun
+    assert talk_words(CLAUDE, next) == " --resume ${first.id}"
+    // Another harness, or another folder, starts afresh.
+    assert a.talk_for(0, "/p", "3").id == "ses_emaki3"
+    assert a.talk_for(0, "/q", "4").id == "ses_emaki4"
+    assert !a.talk.begun
+}
+
+test "a failed question, a new conversation, or going on off, starts afresh" {
+    let a = App.new()
+    let t = a.talk_for(2, "/p", "5")
+    a.talked(false, "")
+    assert a.talk_for(2, "/p", "6").id != t.id
+    a.talked(true, "")
+    a.run(.NewTalk)
+    assert a.talk_for(2, "/p", "7").id == "emaki-7"
+    a.run(.GoOn)
+    let off = a.talk_for(2, "/p", "8")
+    assert !off.on
+    assert talk_words(2, off) == " --no-session"
+    assert talk_words(0, off) == "" && talk_words(CLAUDE, off) == ""
+}
+
+test "Codex starts afresh every time" {
+    let a = App.new()
+    assert !a.talk_for(CODEX, "/p", "9").on
+    assert talk_words(CODEX, a.talk) == ""
+}
+
+test "Claude is given a UUID" {
+    let d = talk_id(CLAUDE, "17672256001234567894242")
+    assert d == "00000000-0176-4225-8001-234567894242"
+    // Longer stamps keep their last digits, which differ most.
+    assert talk_id(CLAUDE, "123456789012345678901234567890123456").len() == 36
+}
+
+test "Antigravity names its conversation, and is found by that name" {
+    let a = App.new()
+    let t = a.talk_for(AGY, "/p", "1")
+    assert t.on && t.id == ""
+    assert talk_words(AGY, t) == " --output-format json"
+    let (said, id) = agy_answer("{\"conversation_id\":\"27b011be-e9c6-46cb-8894-ecce711a5def\",\"status\":\"SUCCESS\",\"response\":\"ok\\n\",\"num_turns\":1}")
+    assert said == "ok" && id == "27b011be-e9c6-46cb-8894-ecce711a5def"
+    a.talked(true, id)
+    assert talk_words(AGY, a.talk_for(AGY, "/p", "2")) == " --output-format json --conversation $id"
+    // Without a name it cannot be found again; words that are no JSON are the answer.
+    let b = App.new()
+    let _ = b.talk_for(AGY, "/p", "3")
+    b.talked(true, "")
+    assert !b.talk.on
+    assert agy_answer("plain words") == ("plain words", "")
+    assert agy_answer("{\"conversation_id\":\"x; rm\",\"response\":\"hi\"}") == ("hi", "")
+}

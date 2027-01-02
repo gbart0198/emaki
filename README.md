@@ -96,6 +96,9 @@ it out), `:stop` stops the agent.
 **With your files:** `:project` chooses a folder that agents asked from this note work in and may change. Emaki remembers it for each note; it does not
 open the folder or show what is in it. Without one, an agent changes only the board.
 
+Each question goes on with the conversation of the last one, as long as the agent and the folder are the same. `:fresh` starts a new one, and `:continue` turns
+going on off and on. Codex starts afresh every time.
+
 **From your harness:** the setup can put the `emaki` command on your PATH (from the zip, add its `bin` folder; from a build, `dist/bin`; on a Mac `ln -s /Applications/Emaki.app/Contents/Resources/bin/emaki ~/.local/bin/`). Give the agent [the skill](agents/emaki/SKILL.md) (or tell it to run
 `emaki guide`). Then "look at my board" means the one you have open.
 

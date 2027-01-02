@@ -1,0 +1,66 @@
+/// Going on with the same conversation: later questions reach the agent that answered the last one, with all that was said.
+namespace emaki
+
+/// The conversation that the next question goes on with. It belongs to one harness working in one folder; `id` is how that
+/// harness finds it again, and `begun` says whether it already has one question in it. Antigravity chooses its own ids, so
+/// there `id` stays empty until it has said which.
+@derive(Eq) pub struct Talk { pub on: bool = false, pub which: u64 = 0, pub folder: str = "", pub id: str = "", pub begun: bool = false }
+
+pub const AGY: u64 = 1
+
+/// Whether a harness can be asked to go on with a conversation. Codex is not: each question to it starts afresh.
+pub fn keeps_talk(which: u64) -> bool { which != CODEX }
+
+/// A new id for harness `which`, made of the time and the process, so that no two are alike. `stamp` is digits only.
+pub fn talk_id(which: u64, stamp: str) -> str {
+    if which == 0 { return "ses_emaki$stamp" }
+    if which == AGY { return "" }
+    if which == CLAUDE {
+        // Claude wants a UUID. Digits are hex too; the version and variant go where they belong.
+        let d = stamp.clone()
+        while d.len() < 32 { d = "0$d" }
+        d = d[d.len() - 32..d.len()].clone()
+        return "${d[0..8]}-${d[8..12]}-4${d[13..16]}-8${d[17..20]}-${d[20..32]}"
+    }
+    "emaki-$stamp"
+}
+
+/// The conversation for a question to harness `which` in `folder`: the one there is if it fits, else a new one.
+/// Without going on, every question is a conversation of its own.
+pub fn App.talk_for(mut a: App, which: u64, folder: str, stamp: str) -> Talk {
+    if !a.go_on || !keeps_talk(which) { a.talk = Talk {}; return Talk {} }
+    if !a.talk.on || a.talk.which != which || a.talk.folder != folder { a.talk = Talk { on: true, which, folder: folder.clone(), id: talk_id(which, stamp) } }
+    a.talk.clone()
+}
+
+/// After an answer. Only a question that was answered makes a conversation to go on with; after one that failed or was
+/// stopped, the next question starts afresh. `learned` is the id Antigravity told.
+pub fn App.talked(mut a: App, ok: bool, learned: str) {
+    if !a.talk.on { return }
+    if !ok { a.talk = Talk {}; return }
+    if learned.len() > 0 { a.talk.id = learned.clone() }
+    // Without an id Antigravity cannot be found again.
+    if a.talk.id.len() == 0 { a.talk = Talk {}; return }
+    a.talk.begun = true
+}
+
+/// What Antigravity said, when asked for JSON: its answer and the id of its conversation. Anything else is taken as the answer.
+@derive(std.Json) priv struct AgyAnswer { pub conversation_id: str = "", pub response: str = "" }
+pub fn agy_answer(said: str) -> (str, str) {
+    let t = said.trim().clone()
+    if !t.starts_with("{") { return (said.clone(), "") }
+    let .Some(j) = (try std.json.decode<AgyAnswer>(t)).ok() else { return (said.clone(), "") }
+    // The id goes onto a command line, so only what ids are made of is taken.
+    for c in j.conversation_id.chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-') { return (j.response.trim().clone(), "") } }
+    (j.response.trim().clone(), j.conversation_id.clone())
+}
+
+/// The words for a harness's command line that go on with `t`, or start a conversation it can be found by.
+pub fn talk_words(which: u64, t: Talk) -> str {
+    if !t.on { return if which == 2 { " --no-session" } else { "" } }
+    if which == 0 { return " --session ${t.id}" }
+    if which == AGY { return " --output-format json${if t.id.len() > 0 { " --conversation ${t.id}" } else { "" }}" }
+    if which == 2 { return " --session-id ${t.id}" }
+    if which == CLAUDE { return if t.begun { " --resume ${t.id}" } else { " --session-id ${t.id}" } }
+    ""
+}

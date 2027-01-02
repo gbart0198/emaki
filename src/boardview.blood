@@ -80,10 +80,11 @@ pub fn draw_board(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, away: f32, scr
         mx = b.x - (px - a.w / 2.0) / z
         my = b.y - (py - a.h / 2.0) / z
     }
-    // While it grows or shrinks, letters go in steps of 3%: every size has to be drawn for the graphics card once, and there is only
-    // so much room for them there.
+    // While it grows or shrinks, letters are set in a few sizes, steps of 18% that are the same every time, and made bigger or
+    // smaller from there. Every size has to be drawn for the graphics card once, and there is only so much room for them there:
+    // with a new size every frame a large board fills it, and the letters that find no room show as boxes.
     let after = std.f32.exp(v.spring("zoom-after", std.f32.ln(zoom), motion.SETTLE))
-    let letters = if (after / zoom - 1.0).abs() < 0.002 { zoom } else { std.f32.exp(std.f32.round(std.f32.ln(zoom) * 33.0) / 33.0) }
+    let letters = if (after / zoom - 1.0).abs() < 0.002 { zoom } else { std.f32.exp(std.f32.round(std.f32.ln(zoom) * 6.0) / 6.0) }
     let seen = ui.clamp01(away * 2.6)
     v.stack("board", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: seen, clip_children: true }) }) { mut v =>
         dots(mut v, a, c, mx, my, zoom)

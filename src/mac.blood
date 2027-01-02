@@ -686,18 +686,17 @@ pub layer OnMac(): Native needs { Mac, std.sys.Process, std.sys.Fs, std.sys.Env 
     fn path_first(dir: [u8]) {
         let old = std.sys.Env.var("PATH") ?? ""
         let all: Vec<str> = [std_text(dir)]
-        // Started from the Dock or the Finder, it is only told of the system's own programs. The person's shell knows better, but
-        // takes its time, so what it says is for the next start.
-        if old.len() == 0 || old == "/usr/bin:/bin:/usr/sbin:/sbin" {
-            let home = mac_folder(2)
-            let file = "$home/emaki/path.txt"
-            for l in split_lines(std.sys.Fs.read_text(file) ?? "") { if l.starts_with("EMAKI=/") { for d in l[6..l.len()].clone().split(":") { all.push(d.clone()) } } }
-            for d in usual_places(std.sys.Env.var("HOME") ?? "") { all.push(d.clone()) }
-            let _ = (try std.sys.Fs.make_dir_all("$home/emaki")).ok()
-            let asked = start_shell("\"$${SHELL:-/bin/zsh}\" -lic 'echo; echo \"EMAKI=$$PATH\"' > ${shell_word("$file.new")} 2>/dev/null </dev/null & P=$$!; (sleep 20; kill -9 $$P) >/dev/null 2>&1 & wait $$P; kill $$!; mv -f ${shell_word("$file.new")} ${shell_word(file)}")
-            Shared.with_mutex(held) { mut h => h.asked = asked }
-        }
+        // Started from the Dock or the Finder, it is only told what /etc/paths and /etc/paths.d name, never the person's own
+        // folders, and that list differs from one Mac to the next. So what it was given comes first, then what the person's
+        // shell said last time, then the usual places. The shell takes its time, so what it says now is for the next start.
         for d in old.split(":") { all.push(d.clone()) }
+        let home = mac_folder(2)
+        let file = "$home/emaki/path.txt"
+        for l in split_lines(std.sys.Fs.read_text(file) ?? "") { if l.starts_with("EMAKI=/") { for d in l[6..l.len()].clone().split(":") { all.push(d.clone()) } } }
+        for d in usual_places(std.sys.Env.var("HOME") ?? "") { all.push(d.clone()) }
+        let _ = (try std.sys.Fs.make_dir_all("$home/emaki")).ok()
+        let asked = start_shell("\"$${SHELL:-/bin/zsh}\" -lic 'echo; echo \"EMAKI=$$PATH\"' > ${shell_word("$file.new")} 2>/dev/null </dev/null & P=$$!; (sleep 20; kill -9 $$P) >/dev/null 2>&1 & wait $$P; kill $$!; mv -f ${shell_word("$file.new")} ${shell_word(file)}")
+        Shared.with_mutex(held) { mut h => h.asked = asked }
         let path: Vec<str> = []
         for d in all { if d.len() > 0 && !path.contains(d) { path.push(d.clone()) } }
         let _ = Mac.setenv(cz("PATH"), cz(std.text.join(path, ":")), 1)

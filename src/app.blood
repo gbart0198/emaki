@@ -74,6 +74,9 @@ pub struct App {
     /// Another note is on its way: what is typed meanwhile waits for it.
     pub busy: bool = false
     pub agent: Agent = Agent {}
+    /// Whether a question goes on with the conversation of the last one, and that conversation.
+    pub go_on: bool = true
+    pub talk: Talk = Talk {}
     pub harness: u64 = 0
     pub projects: Vec<Project> = []
     pub harness_there: Vec<bool> = []
@@ -271,7 +274,7 @@ pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
 
 /// Whether a command is what is on now.
 pub fn App.is_on(a: App, c: Cmd) -> bool {
-    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.loudness() > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .Snap => a.snap, .Vim => a.vim, .UseModel(_) => a.model_of(c) == a.model(), .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.loudness() > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .GoOn => a.go_on, .Snap => a.snap, .Vim => a.vim, .UseModel(_) => a.model_of(c) == a.model(), .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
 }
 
 /// Another note takes the place of this one.
@@ -382,6 +385,8 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Accept => { a.remember(); for b in mut a.desk.board.blocks { b.by = "" }; for r in mut a.desk.board.arrows { r.by = "" } }
         .KeepAnswer => { if a.agent.said.len() > 0 && a.agent.note == a.path { a.keep_answer() } else { a.say("There is no answer to keep") } }
         .Harness => { a.list(.Harness); return }
+        .GoOn => { a.go_on = !a.go_on; a.talk = Talk {}; a.say(if a.go_on { "Each question goes on with the conversation of the last one" } else { "Each question starts a new conversation" }) }
+        .NewTalk => { a.talk = Talk {}; a.say(if a.agent.on { "After this answer, the next question starts a new conversation" } else { "The next question starts a new conversation" }) }
         .Model => { a.ask_model(); return }
         .Modelled => { let q = a.launch.query.trim().clone(); a.use_model(q) }
         .UseModel(_) => { let id = a.model_of(c); a.use_model(id) }
@@ -429,7 +434,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Line(n) => { a.ed.cur = Pos { line: less(n, 1) }; a.ed.settle(); a.follow(.Some(0.4)) }
         .Note(i) => { if i < a.notes.len() { let p = a.notes[i].path.clone(); if p != a.path { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(p)) } } }
     }
-    match c { .Preview | .Updates | .Snap | .Vim | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
+    match c { .Preview | .Updates | .GoOn | .Snap | .Vim | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
 }
 priv fn App.resize(mut a: App, z: f32) { a.zoom = std.f32.round(z * 10.0) / 10.0; a.refit(); a.follow(.Some(0.4)) }
 

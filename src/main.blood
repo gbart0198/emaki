@@ -246,21 +246,22 @@ priv fn program_of(name: str) -> str needs { Native } {
 }
 
 /// How each harness is started for one question: it may use the emaki command and read, and with a project folder change files there.
-priv fn harness_line(which: u64, program: str, model: str, folder: str, here: str, question: str, project: str, calls: str) -> str needs { Native, std.sys.Env, std.sys.Fs } {
+/// `talk` is the conversation it goes on with, if any.
+priv fn harness_line(which: u64, program: str, model: str, folder: str, here: str, question: str, project: str, calls: str, talk: Talk) -> str needs { Native, std.sys.Env, std.sys.Fs } {
     // Only what a model's name is made of reaches the command line.
     let m = model_name(model)
     if which == 0 {
         let rules = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"glob\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"grep\",\"resource\":\"*\",\"effect\":\"allow\"},{\"action\":\"external_directory\",\"resource\":\"${if on_mac() { folder.replace("\\", "\\\\").replace("\"", "\\\"") } else { folder.clone() }}*\",\"effect\":\"allow\"},{\"action\":\"shell\",\"resource\":\"emaki *\",\"effect\":\"allow\"}${if project.len() > 0 { ",{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}" } else { "" }}"
         Native.env("OPENCODE_CONFIG_CONTENT", "{\"permissions\":[$rules]}")
-        return "${start_of(program)} run --standalone${if m.len() > 0 { " -m $m" } else { "" }}${end_of(program)}"
+        return "${start_of(program)} run --standalone${if m.len() > 0 { " -m $m" } else { "" }}${talk_words(which, talk)}${end_of(program)}"
     }
     if which == 1 {
         // Its rules cannot tell commands apart in PowerShell, so it gets its sandbox: there commands reach only these folders
         // and no network, whatever the person's own setting is.
         let allow = "\\\"read_file(*)\\\"${if project.len() > 0 { ",\\\"write_file(*)\\\"" } else { "" }}"
-        return "${as_word(program)}${if m.len() > 0 { " --model $m" } else { "" }} --add-dir ${as_word(folder)} --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p ${as_word("Read the file $question and do what it asks.")}"
+        return "${as_word(program)}${if m.len() > 0 { " --model $m" } else { "" }}${talk_words(which, talk)} --add-dir ${as_word(folder)} --settings \"{\\\"toolPermission\\\":\\\"request-review\\\",\\\"permissions\\\":{\\\"allow\\\":[$allow]}}\" -p ${as_word("Read the file $question and do what it asks.")}"
     }
-    if which == 2 { return "${start_of(program)} -p --no-session --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e ${as_word("$here/agents/pi-emaki.ts")} --tools read,grep,find,ls,emaki${if project.len() > 0 { ",edit,write" } else { "" }}${end_of(program)}" }
+    if which == 2 { return "${start_of(program)} -p${talk_words(which, talk)} --no-mcp${if m.len() > 0 { " --model $m" } else { "" }} -e ${as_word("$here/agents/pi-emaki.ts")} --tools read,grep,find,ls,emaki${if project.len() > 0 { ",edit,write" } else { "" }}${end_of(program)}" }
     if which == CODEX {
         // Its sandbox writes only to the folder it works in, these two and temporary files, and has no network. What works outside
         // of it is left out: the person's own tools, and the apps of their account, such as their mail.
@@ -270,7 +271,7 @@ priv fn harness_line(which: u64, program: str, model: str, folder: str, here: st
         for f in ["apps", "plugins", "remote_plugin", "hooks", "browser_use", "computer_use", "image_generation", "goals", "multi_agent", "tool_suggest"] { off = "$off --disable $f" }
         return "${start_of(program)} exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --color never --sandbox workspace-write -c approval_policy=never -c web_search=disabled$off ${codex_words(config, m, !on_mac())} --add-dir ${as_word(folder)} --add-dir ${as_word(calls)}${end_of(program)}"
     }
-    "${as_word(program)} -p${if m.len() > 0 { " --model $m" } else { "" }} --add-dir ${as_word(folder)} --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project.len() > 0 { " Edit Write --permission-mode acceptEdits" } else { "" }}"
+    "${as_word(program)} -p${if m.len() > 0 { " --model $m" } else { "" }}${talk_words(which, talk)} --add-dir ${as_word(folder)} --allowedTools \"Bash(emaki *)\" Read Glob Grep${if project.len() > 0 { " Edit Write --permission-mode acceptEdits" } else { "" }}"
 }
 
 /// Without the colours and cursor movements meant for terminals.
@@ -602,7 +603,9 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                         Native.env("EMAKI_AS", h.0)
                         Native.env("EMAKI_HOME", home)
                         Native.env("EMAKI_CALLS", calls)
-                        let line = harness_line(a.harness, program_of(h.1), a.model(), files, here, question_file, a.agent.project, calls)
+                        let place = if a.agent.project.len() > 0 { a.agent.project.clone() } else { files.clone() }
+                        let talk = a.talk_for(a.harness, place, "${std.sys.Clock.wall().ns}${Native.pid()}")
+                        let line = harness_line(a.harness, program_of(h.1), a.model(), files, here, question_file, a.agent.project, calls, talk)
                         heard = []
                         aside = []
                         if Native.agent_start(line, if a.agent.project.len() > 0 { a.agent.project.clone() } else { files }, question) != 0 {
@@ -612,7 +615,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                             a.agent.said_on = false
                             a.agent.scroll = 0.0
                             a.agent.note = a.path.clone()
-                        } else { let _ = (try std.sys.Fs.remove(question_file)).ok(); a.say("${h.0} did not start") }
+                        } else { let _ = (try std.sys.Fs.remove(question_file)).ok(); a.talked(false, ""); a.say("${h.0} did not start") }
                     }
                 }
                 .Models => {
@@ -809,6 +812,10 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                 if state == 1 || state == 2 {
                     a.agent.on = false
                     let said = plain(std.Vec.to_str(heard) ?? "")
+                    // Antigravity, asked to go on, answers in JSON that also names its conversation.
+                    let learned = ""
+                    if a.talk.on && a.talk.which == AGY { let (s, id) = agy_answer(said); said = s; learned = id }
+                    a.talked(state == 1, learned)
                     // Without an answer, the end of what it said on the side tells why.
                     if said.len() == 0 && state == 2 {
                         let all = split_lines(plain(std.Vec.into_str_lossy(aside.clone())))

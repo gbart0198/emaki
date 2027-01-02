@@ -21,7 +21,9 @@ test "letters find commands" {
     assert find_commands("pap")[0].cmd == .Paper
     assert find_commands("newn")[0].cmd == .NewNote
     assert find_commands("12")[0].cmd == .Line(12)
-    assert find_commands("").len() == 50
+    assert find_commands("").len() == 52
+    assert find_commands("continue")[0].cmd == .GoOn
+    assert find_commands("fresh")[0].cmd == .NewTalk
     assert find_commands("zzzz").len() == 0
     // A short form is found before it is written out, also when its title has other words.
     for q in ["ha", "harn", "harnes", "harness"] { assert find_commands(q).filter { e => e.cmd == .Harness }.len() == 1 }

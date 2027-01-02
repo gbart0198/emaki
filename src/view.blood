@@ -291,8 +291,18 @@ priv fn set_words(mut v: ui.View<Msg>, page: Page, c: Inks, x: f32, top: f32, z:
         // From far away words are bars.
         if w.size * z < 4.0 { block(mut v, x + w.x * z, y + w.size * 0.45 * z, w.w * z, hi(w.size * 0.5 * z, 1.0), col.with_alpha(al * 0.4), 1.0); continue }
         if w.strike { block(mut v, x + w.x * z, y + w.size * 0.76 * z, w.w * z, 1.0, col, 0.0) }
-        ink(mut v, w.text, x + w.x * z, y, w.size * letters, w.face, col)
+        ink_scaled(mut v, w.text, x + w.x * z, y, w.w, w.size, letters, z, w.face, col)
     }
+}
+/// A word set in letters of `letters` times `size` that looks `z` times as big, with its top left at `x`, `y`. The graphics card
+/// keeps the letters of every size it is given, and has room for only so many; on the way between sizes only a few are used.
+priv fn ink_scaled(mut v: ui.View<Msg>, s: str, x: f32, y: f32, wide: f32, size: f32, letters: f32, z: f32, face: u8, c: ui.Color) {
+    if letters == z { ink(mut v, s, x, y, size * z, face, c); return }
+    // A mark grows about its middle, so the middle is put where the grown word has it. There is room to spare on the right.
+    let k = z / letters
+    let (w, h) = (wide * letters + 40.0, size * letters * 1.4)
+    let (cx, cy) = (x + w * k / 2.0, y + h * k / 2.0)
+    let _ = v.paint_text(s, ui.PaintText { at: ui.Rect.new(cx - w / 2.0, cy - h / 2.0, w, h), color: c, font: ui.Font.sized(size * letters, face), scale: k })
 }
 
 priv fn draw_page(mut v: ui.View<Msg>, a: App, g: Place, c: Inks, scroll: f32, part: f32) {
