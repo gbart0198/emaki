@@ -1,0 +1,161 @@
+namespace emaki
+
+/// A dictionary of a few words, as the system would answer, and time that goes on.
+fn look_up_all(mut a: App, now: u64) {
+    a.find_unknown()
+    for w in a.spell.asks.clone() {
+        let (how, better): (u32, str) = match w { "teh" => (1, "the"), "recieve" => (1, "receive"), "alot" => (2, "a lot"), "svg" => (1, "sag"), "splling" => (1, "selling\nselling\nspelling\nspilling"), "wich" => (1, "with\nwith\nwish\nwhich"), "alwys" => (1, "always\nalways"), "blorptang" => (1, "blot-tang"), "Garten" => (2, ""), _ => (0, "") }
+        a.spell.known.insert(w.clone(), verdict_of(w, how, better))
+    }
+    a.spell.asks = []
+    let _ = a.spell_step(now)
+}
+fn settle_spelling(mut a: App, from: u64) { look_up_all(mut a, from); for i in 1..40 { let _ = a.spell_step(from + i * 100) } }
+fn speller(vim: bool) -> App { let a = App.new(); if !vim { a.run(.Vim) }; a.run(.Spell); let _ = a.spell_step(1); a }
+fn words_at(s: str) -> str { std.text.join([s[w.0..w.1].clone() for w in spelled_words(s, kind_of(s, false))], " ") }
+
+test "only words of a language are looked up" {
+    assert words_at("- [ ] water the beans, don't wait") == "water the beans don't wait"
+    assert words_at("# Some **bold** and `code` here") == "Some bold and here"
+    assert words_at("see [the plan](https://a.bc) or https://x.yz now") == "see or now"
+    assert words_at("mail me@home.org about notes.md, src/app.blood, v2 and NASA or iPhone") == "mail about and or"
+    assert words_at("well-known “quoted” words.") == "well known quoted words"
+    assert words_at("日本語 ok") == "ok"
+    assert spelled_words("let x = teh", .Code).len() == 0
+}
+
+test "only slips of the fingers are corrected without asking" {
+    for q in [("teh", "the"), ("Teh", "The"), ("hte", "the"), ("recieve", "receive"), ("dont", "don't"), ("im", "I'm"), ("alot", "a lot"), ("tommorow", "tomorrow"), ("occured", "occurred"), ("definately", "definitely"), ("goverment", "government"), ("grammer", "grammar"), ("monday", "Monday"), ("alwys", "always"), ("coud", "could")] { assert is_sure(q.0, q.1) }
+    for q in [("svg", "sag"), ("emaki", "maki"), ("dist", "diet"), ("blorptang", "blot-tang"), ("keybinds", "key binds"), ("vimrc", "vimdc"), ("saveas", "saves"), ("colour", "color"), ("the", "the"), ("x", "")] { assert !is_sure(q.0, q.1) }
+}
+
+test "a finished word is corrected while writing goes on" {
+    for vim in [true, false] {
+        let a = speller(vim)
+        play_keys(mut a, "teh")
+        look_up_all(mut a, 100)
+        // Not before it is finished.
+        assert a.spell.fixes.len() == 0 && a.misspelt(0).len() == 0
+        play_keys(mut a, " quick")
+        look_up_all(mut a, 200)
+        assert a.spell_moves() && a.ed.text() == "teh quick"
+        let _ = a.spell_step(350)
+        assert a.spell.fixes[0].look(350).0 > 0.4 && a.spell.fixes[0].look(350).1 == 0.0
+        // The line is drawn, the word changes, and the cursor stays behind what was written.
+        let _ = a.spell_step(200 + SPELL_DRAW)
+        assert a.ed.text() == "the quick" && a.ed.cur.col == 9 && a.ed.typing()
+        let (part, turn, al) = a.spell.fixes[0].look(200 + SPELL_DRAW + SPELL_TURN)
+        assert part == 1.0 && turn == 1.0 && al == 1.0
+        settle_spelling(mut a, 1000)
+        assert !a.spell_moves() && a.spell.fixes.len() == 0
+        play_keys(mut a, " fox")
+        assert a.ed.text() == "the quick fox"
+    }
+}
+
+test "a longer word moves the cursor and the lines after it" {
+    let a = speller(false)
+    play_keys(mut a, "alot teh ")
+    settle_spelling(mut a, 100)
+    assert a.ed.text() == "a lot the " && a.ed.cur.col == 10
+    play_keys(mut a, "recieve. <cr>")
+    settle_spelling(mut a, 9000)
+    assert a.ed.text() == "a lot the receive. \n"
+}
+
+test "a correction that is taken back stays away" {
+    for vim in [true, false] {
+        let a = speller(vim)
+        play_keys(mut a, "teh ")
+        settle_spelling(mut a, 100)
+        assert a.ed.text() == "the "
+        play_keys(mut a, if vim { "<esc>u" } else { "<c-z>" })
+        assert a.ed.text() == "teh "
+        assert a.spell.kept.contains("teh")
+        play_keys(mut a, if vim { "A teh " } else { "teh " })
+        settle_spelling(mut a, 9000)
+        assert a.ed.text().ends_with("teh ") && a.misspelt(0).len() == 0
+    }
+}
+
+test "what is written again over a correction is meant" {
+    let a = speller(false)
+    play_keys(mut a, "teh ")
+    settle_spelling(mut a, 100)
+    play_keys(mut a, "<bs><bs><bs><bs>teh ")
+    settle_spelling(mut a, 9000)
+    assert a.ed.text() == "teh "
+}
+
+test "unknown words are underlined and left as they are" {
+    let a = speller(true)
+    play_keys(mut a, "a blorptang in the Garten ")
+    settle_spelling(mut a, 100)
+    assert a.ed.text() == "a blorptang in the Garten "
+    assert a.misspelt(0) == [(2u64, 11u64)]
+    // What was there before is marked, never changed.
+    let b = speller(true)
+    b.show("x.md", "teh old text", .None)
+    settle_spelling(mut b, 100)
+    assert b.ed.text() == "teh old text" && b.misspelt(0) == [(0u64, 3u64)]
+}
+
+test "somebody who goes back to the word is not interrupted" {
+    let a = speller(false)
+    play_keys(mut a, "teh ")
+    look_up_all(mut a, 100)
+    play_keys(mut a, "<bs>n")
+    settle_spelling(mut a, 200)
+    assert a.ed.text() == "tehn"
+}
+
+test "spelling is off until it is asked for, and kept in the settings" {
+    let a = App.new()
+    play_keys(mut a, "teh ")
+    settle_spelling(mut a, 100)
+    assert a.ed.text() == "teh " && a.misspelt(0).len() == 0
+    assert find_commands("spell")[0].cmd == .Spell && find_commands("autocorrect")[0].cmd == .Spell
+    play_keys(mut a, "<esc>:spell<cr>")
+    assert a.is_on(.Spell) && a.settings().spell
+    let b = App.new()
+    b.apply_settings(a.settings())
+    assert b.spell.on
+    // The file with the person's own keys is no prose.
+    b.keys_path = "k.vim"
+    b.show("k.vim", "teh", .None)
+    assert !b.spells()
+}
+
+test "of several guesses, the one with a letter left out counts" {
+    assert verdict_of("splling", 1, "selling\nselling\nspelling\nspilling").better == "spelling"
+    assert verdict_of("wating", 1, "eating\neating\nwaiting\nwanting").better == "waiting"
+    assert verdict_of("gardner", 1, "\nGardner\ngarner\ngardener").better == "gardener"
+    // Short words are too close to too many others, and two words in one are meant.
+    assert verdict_of("dist", 1, "diet\ndiet\nlist\ndeist").better == ""
+    assert verdict_of("hitboxes", 1, "hotboxes\nhotboxes\nhit boxes").better == ""
+    assert verdict_of("runing", 1, "running\nrunning\nurning").better == "running"
+}
+
+test "Esc finishes the word that was being written, and only that" {
+    let a = speller(true)
+    play_keys(mut a, "make a splling<esc>")
+    settle_spelling(mut a, 100)
+    assert a.ed.text() == "make a spelling"
+    // The cursor is on the last letter still.
+    play_keys(mut a, "a alwys<esc>")
+    settle_spelling(mut a, 9000)
+    assert a.ed.text() == "make a spelling always"
+    play_keys(mut a, "a!<esc>")
+    assert a.ed.text() == "make a spelling always!"
+    // Passing through a word is not writing it.
+    let b = speller(true)
+    b.show("x.md", "teh", .None)
+    play_keys(mut b, "A<esc>")
+    settle_spelling(mut b, 100)
+    assert b.ed.text() == "teh"
+    // A space before Esc has finished it already.
+    let c = speller(true)
+    play_keys(mut c, "teh <esc>")
+    settle_spelling(mut c, 100)
+    assert c.ed.text() == "the " && c.spell.kept.len() == 0
+}

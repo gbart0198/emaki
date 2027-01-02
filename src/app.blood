@@ -77,6 +77,8 @@ pub struct App {
     /// Whether a question goes on with the conversation of the last one, and that conversation.
     pub go_on: bool = true
     pub talk: Talk = Talk {}
+    pub spell: Spell = Spell {}
+    pub sug: Suggest = Suggest {}
     pub harness: u64 = 0
     pub projects: Vec<Project> = []
     pub harness_there: Vec<bool> = []
@@ -274,7 +276,7 @@ pub fn App.hovered(a: App, x: f32, y: f32) -> u64 {
 
 /// Whether a command is what is on now.
 pub fn App.is_on(a: App, c: Cmd) -> bool {
-    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.loudness() > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .GoOn => a.go_on, .Snap => a.snap, .Vim => a.vim, .UseModel(_) => a.model_of(c) == a.model(), .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
+    match c { .Dusk => a.theme is .Dusk, .Paper => a.theme is .Paper, .Night => a.theme is .Night, .Sound => a.loudness() > 0, .Voice(i) => a.sound == i, .Board => a.desk.shown, .Focus => a.focus, .Preview => a.split, .Updates => a.updates, .GoOn => a.go_on, .Snap => a.snap, .Spell => a.spell.on, .Vim => a.vim, .UseModel(_) => a.model_of(c) == a.model(), .UseTool(i) => a.desk.shown && !a.desk.writing && a.tool_at() == i, .Note(i) => i < a.notes.len() && a.notes[i].path == a.path, _ => false }
 }
 
 /// Another note takes the place of this one.
@@ -297,6 +299,7 @@ pub fn App.show(mut a: App, path: str, text: str, board: Option<SavedBoard>) {
     a.saved = a.ed.rev
     a.words_rev = 0xffff_ffff
     a.visit += 1
+    a.sug = Suggest {}
     a.marked = false
     a.search = .None
     a.scroll = 0.0
@@ -315,6 +318,7 @@ pub fn App.tally(mut a: App) { if a.words_rev != a.ed.rev { a.words = word_count
 pub fn App.start_launch(mut a: App, commands: bool) { a.list(if commands { .Commands } else { .Notes }) }
 pub fn App.list(mut a: App, list: List) {
     a.close_volume()
+    a.sug.on = false
     a.open = true
     a.search = .None
     a.launch = Launch { list }
@@ -347,6 +351,7 @@ priv fn App.offers(a: App, c: Cmd) -> bool {
         .Task | .Date => page || a.desk.writing
         .Tidy | .Snap | .SeeAll | .Scale => !page
         .Name => !page && a.desk.picked.len() == 1
+        .Suggest => a.spells() && a.misspelt(a.ed.cur.line).len() > 0
         .StopAgent => a.agent.on
         // Without them there is no `:` to find the way back by.
         .Vim => !a.vim
@@ -412,6 +417,10 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Everything => { a.list(.Commands); a.launch.all = true; a.refind(); return }
         .Themes => { a.list(.Commands); a.launch.query = "theme "; a.refind(); for i in 0..a.launch.found.len() { if a.is_on(a.launch.found[i].cmd) { a.launch.sel = i; break } }; return }
         .Snap => { a.snap = !a.snap; a.say(if a.snap { said_here("Blocks snap to each other; hold Ctrl to move freely") } else { "Blocks move freely" }) }
+        .Spell => { a.spell.on = !a.spell.on; a.say(if a.spell.on { "Spelling is corrected as you write; undo keeps your word" } else { "Spelling is left alone" }) }
+        .Suggest => a.open_suggest()
+        .NextSlip => a.go_to_slip(true)
+        .LastSlip => a.go_to_slip(false)
         .Update => a.take_update()
         .Updates => { a.updates = !a.updates; a.say(if a.updates { "Emaki looks for updates once a day" } else { "Emaki looks for updates only when asked" }) }
         .Tour => { a.start_tour(); return }
@@ -434,7 +443,7 @@ pub fn App.run(mut a: App, c: Cmd) {
         .Line(n) => { a.ed.cur = Pos { line: less(n, 1) }; a.ed.settle(); a.follow(.Some(0.4)) }
         .Note(i) => { if i < a.notes.len() { let p = a.notes[i].path.clone(); if p != a.path { a.stop_writing(); a.busy = true; a.out.push(.Save); a.out.push(.Load(p)) } } }
     }
-    match c { .Preview | .Updates | .GoOn | .Snap | .Vim | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
+    match c { .Preview | .Updates | .GoOn | .Snap | .Spell | .Vim | .Focus | .Sound | .Voice(_) | .With(_) | .Louder | .Softer | .Dusk | .Paper | .Night | .Bigger | .Smaller => a.out.push(.Settings), _ => {} }
 }
 priv fn App.resize(mut a: App, z: f32) { a.zoom = std.f32.round(z * 10.0) / 10.0; a.refit(); a.follow(.Some(0.4)) }
 
@@ -514,15 +523,15 @@ priv fn shortcut(k: Key, shift: bool) -> Option<Cmd> {
     if !k.ctrl { return .None }
     let c = k.ch
     if c == 'n' { .Some(.NewNote) } else if c == ' ' { .Some(.Board) } else if c == 'j' { .Some(.Ask) } else if c == 'p' && !shift { .Some(.OpenNote) } else if c == 'e' { .Some(.Preview) }
-    else if c == '.' { .Some(.Focus) } else if c == 's' { .Some(if shift { .SaveAs } else { .Save }) } else if c == 'q' { .Some(.Quit) }
+    else if c == '.' { .Some(.Focus) } else if c == ';' { .Some(.Suggest) } else if c == 's' { .Some(if shift { .SaveAs } else { .Save }) } else if c == 'q' { .Some(.Quit) }
     else if c == '=' || c == '+' { .Some(.Bigger) } else if c == '-' { .Some(.Smaller) } else if c == K_ENTER { .Some(.Task) } else { .None }
 }
 
 /// Which maps count now; 0 for none: in the launcher, the search line, and where a command waits for a letter, as after f.
 priv fn App.key_mode(a: App) -> u8 {
-    if a.open || a.vol.on || a.search is .Some(_) { return 0 }
+    if a.open || a.vol.on || a.sug.on || a.search is .Some(_) { return 0 }
     if a.desk.shown && !a.desk.writing { return 'b' }
-    if !a.vim { return 0 }
+    if !a.vim { return 'p' }
     match a.ed.mode { .Insert => 'i', .Visual | .VisualLine => if a.ed.pend != 0 { 0 } else { 'v' }, .Normal => if a.ed.pend != 0 { 0 } else if a.ed.op != 0 { 'o' } else { 'n' } }
 }
 /// What waits to be written, to show it meanwhile.
@@ -541,7 +550,7 @@ pub fn App.typing_spot(a: App) -> (f32, f32, f32, f32) {
     (a.w / 2.0, a.h / 2.0, 2.0, row)
 }
 /// Whether what is typed now is writing, for which the system may have accents and other scripts to offer.
-pub fn App.takes_text(a: App) -> bool { a.focused && !a.vol.on && (a.open || a.search is .Some(_) || (!(a.desk.shown && !a.desk.writing) && a.ed.typing())) }
+pub fn App.takes_text(a: App) -> bool { a.focused && !a.vol.on && !a.sug.on && (a.open || a.search is .Some(_) || (!(a.desk.shown && !a.desk.writing) && a.ed.typing())) }
 /// A wheel goes step by step, but fingers on a Mac's trackpad glide: only so much of it makes a step there.
 priv fn App.whole_turn(mut a: App, dy: f32) -> bool {
     if !on_mac() || dy.abs() >= 30.0 { a.turned = 0.0; return true }
@@ -615,6 +624,8 @@ pub fn App.play_steps(mut a: App) {
 /// What a key does when no map is in the way.
 priv fn App.act(mut a: App, k: Key, shift: bool) {
     if a.vol.on { if a.volume_key(k) { return } }
+    a.sug.waits = false
+    if a.sug.on { if a.suggest_key(k, shift) { return } }
     if a.tour_key(k) { return }
     if k.ctrl && (k.ch == 'k' || (k.ch == 'p' && shift)) {
         if a.open && a.launch.list is .Commands { a.open = false } else { a.start_launch(true) }
@@ -636,8 +647,14 @@ priv fn App.act(mut a: App, k: Key, shift: bool) {
     if a.desk.shown && !a.desk.writing { a.desk_key(k, shift); return }
     // On the board Esc leaves the block once the editor has nothing to leave itself.
     if a.desk.writing && k.ch == K_ESC && a.ed.at_rest() { a.stop_writing(); return }
-    let (rev, yanks) = (a.ed.rev, a.ed.yanks)
+    let (rev, yanks, undone, was) = (a.ed.rev, a.ed.yanks, a.ed.undone, a.ed.cur)
+    let writes = a.spells() && a.ed.typing() && !k.ctrl && a.ed.selection() is .None
+    let ends_word = writes && (k.ch == ' ' || k.ch == K_ENTER)
+    // Leaving a word that was just written finishes it too; one that was there before is left alone.
+    let leaves_word = writes && a.vim && k.ch == K_ESC && a.spell.wrote is .Some(w) && w == (a.ed.rev, was)
     if a.vim { a.ed.key(k) } else { a.ed.plain_key(k, shift) }
+    if a.ed.undone != undone { a.spell_undone() } else if (ends_word && a.ed.rev != rev) || (leaves_word && !a.ed.typing()) { a.finish_word(was) }
+    a.spell.wrote = if writes && !ends_word && k.ch != K_ESC && a.ed.rev != rev { .Some((a.ed.rev, a.ed.cur)) } else { .None }
     if a.ed.mode is .Insert || k.ch == K_ESC { a.marked = false } else if !k.ctrl && (k.ch == 'n' || k.ch == 'N' || k.ch == '*' || k.ch == '#') { a.marked = true }
     if a.ed.yanks != yanks { let t = a.ed.clip(); a.out.push(.Copy(t)) }
     if a.ed.rev != rev { a.tally() }
@@ -650,6 +667,9 @@ priv fn App.act(mut a: App, k: Key, shift: bool) {
         .Center => a.follow(.Some(0.42))
         .Top => a.follow(.Some(0.06))
         .Bottom => a.follow(.Some(0.86))
+        .Suggest => a.open_suggest()
+        .NextSlip => a.go_to_slip(true)
+        .LastSlip => a.go_to_slip(false)
         .SaveQuit => a.run(.Quit)
     }
 }
@@ -800,6 +820,7 @@ pub fn App.update(mut a: App, move m: Msg) {
     if a.busy && m is .Key { .. } | .Typed(_) | .Down { .. } { a.later.push(move m); return }
     // What was typed before a click or in the last moment before leaving counts first.
     if m is .Down { .. } | .KeysOver { a.play_waiting(true) }
+    if m is .Wheel { .. } | .Pinch { .. } { a.sug.on = false }
     match move m {
         .Key { k, shift, alt } => { if !alt { a.key(k, shift) } }
         .Composing(s) => { a.composing = s; a.lit = true; a.blinks = 0; a.beat += 1 }
@@ -808,6 +829,7 @@ pub fn App.update(mut a: App, move m: Msg) {
         .Released => { a.desk.space = false; if a.held != 0 { a.held = 0; a.out.push(.Tap(.Release)) } }
         .Down { x, y, clicks, button, shift } => {
             if a.vol.on { if button == 0 { a.volume_down(x, y) }; return }
+            if a.sug.on { let i = a.suggest_at(x, y); a.sug.on = false; if button == 0 && i is .Some(n) { a.take_suggestion(n) }; return }
             if button == 0 && a.tour_down(x, y) { return }
             if a.open {
                 if button != 0 { return }
@@ -840,6 +862,7 @@ pub fn App.update(mut a: App, move m: Msg) {
         }
         .Move { x, y, free } => {
             if a.vol.on { if a.vol.drag { a.volume_drag(x) }; return }
+            if a.sug.on { a.hover = 0; if a.suggest_at(x, y) is .Some(i) { a.sug.sel = i }; return }
             let over = a.tour_over(x, y)
             a.tour.hover = if a.is_dragging() { 0 } else { over.0 }
             a.hover = if a.open || a.is_dragging() || over.1 { 0 } else { a.hovered(x, y) }
@@ -876,7 +899,7 @@ pub fn App.update(mut a: App, move m: Msg) {
             if focused != a.focused { a.focused = focused; a.beat += 1; a.blinks = 0; a.lit = true; a.held = 0; if !focused { a.desk_lift(); a.desk.space = false; a.dragging = false; a.out.push(.Save) } }
             if !focused { a.play_waiting(true) }
             // The glass was made for the window as it was.
-            if resized { a.close_volume(); a.refit(); a.follow(.None) }
+            if resized { a.close_volume(); a.sug.on = false; a.refit(); a.follow(.None) }
         }
         .Reveal => { if a.desk.fresh.len() > 0 { let _ = (try a.desk.fresh.remove(0)).ok() } }
         .Pulse => a.agent.time += 1

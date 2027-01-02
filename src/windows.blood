@@ -13,6 +13,8 @@ pub extern service Windows {
     fn image_pixels(mut out: [u8]) -> i32 = "emaki_image_pixels"
     fn words_ask(path: [u8]) -> i32 = "emaki_words_ask"
     fn words_take(mut out: [u8], mut how: u32) -> u64 = "emaki_words_take"
+    fn spell_language(near: [u8], mut out: [u8]) -> u64 = "emaki_spell_language"
+    fn spell(word: [u8], language: [u8], mut out: [u8], mut how: u32) -> u64 = "emaki_spell"
     fn clip_picture(to: [u8], mut files: [u8]) -> u64 = "emaki_clip_picture"
     fn pick_picture(mut out: [u8]) -> u64 = "emaki_pick_picture"
     fn film_open(cmd: [u8]) -> i32 = "emaki_film_open"
@@ -51,6 +53,8 @@ pub layer OnWindows: Native needs { Windows } {
     fn image_pixels(mut out: [u8]) -> i32 { Windows.image_pixels(mut out) }
     fn words_ask(path: [u8]) -> i32 { Windows.words_ask(path) }
     fn words_take(mut out: [u8], mut how: u32) -> u64 { Windows.words_take(mut out, mut how) }
+    fn spell_language(near: [u8], mut out: [u8]) -> u64 { Windows.spell_language(near, mut out) }
+    fn spell(word: [u8], language: [u8], mut out: [u8], mut how: u32) -> u64 { Windows.spell(word, language, mut out, mut how) }
     fn clip_picture(to: [u8], mut files: [u8]) -> u64 { Windows.clip_picture(to, mut files) }
     fn pick_picture(mut out: [u8]) -> u64 { Windows.pick_picture(mut out) }
     fn film_open(cmd: [u8]) -> i32 { Windows.film_open(cmd) }

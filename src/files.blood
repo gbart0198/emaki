@@ -2,14 +2,16 @@
 namespace emaki
 
 @derive(std.Json) pub struct Settings {
-    pub theme: str = "dusk", pub zoom: u64 = 10, pub sound: str = "Cream", pub volume: u64 = 3, pub loudness: u64 = 101, pub focus: bool = false, pub split: bool = false, pub updates: bool = true, pub go_on: bool = true, pub snap: bool = true, pub vim: bool = true, pub agent: str = "", pub models: Vec<str> = [], pub projects: Vec<Project> = [], pub elsewhere: Vec<str> = []
+    pub theme: str = "dusk", pub zoom: u64 = 10, pub sound: str = "Cream", pub volume: u64 = 3, pub loudness: u64 = 101, pub focus: bool = false, pub split: bool = false, pub updates: bool = true, pub go_on: bool = true, pub snap: bool = true, pub spell: bool = false, pub vim: bool = true, pub agent: str = "", pub models: Vec<str> = [], pub projects: Vec<Project> = [], pub elsewhere: Vec<str> = []
+    /// Words that count as right, whatever the dictionary says.
+    pub words: Vec<str> = []
     /// Whether the tour has been offered. Settings from before there was one count as yes.
     pub toured: bool = true
 }
 /// The folder that agents asked from a note may change.
 @derive(std.Json) pub struct Project { pub note: str, pub folder: str }
 pub fn App.settings(a: App) -> Settings {
-    Settings { theme: match a.theme { .Dusk => "dusk", .Paper => "paper", .Night => "night" }, zoom: (a.zoom * 10.0 + 0.5).to_u64(), sound: voices()[a.sound].name.clone(), volume: max(1, (a.volume + 10) / 20), loudness: a.volume, focus: a.focus, split: a.split, updates: a.updates, go_on: a.go_on, snap: a.snap, vim: a.vim, agent: harnesses()[a.harness].0.clone(), projects: a.projects.clone(), elsewhere: a.elsewhere.clone(), models: a.models.clone(), toured: a.toured }
+    Settings { theme: match a.theme { .Dusk => "dusk", .Paper => "paper", .Night => "night" }, zoom: (a.zoom * 10.0 + 0.5).to_u64(), sound: voices()[a.sound].name.clone(), volume: max(1, (a.volume + 10) / 20), loudness: a.volume, focus: a.focus, split: a.split, updates: a.updates, go_on: a.go_on, snap: a.snap, spell: a.spell.on, words: a.spell.own.clone(), vim: a.vim, agent: harnesses()[a.harness].0.clone(), projects: a.projects.clone(), elsewhere: a.elsewhere.clone(), models: a.models.clone(), toured: a.toured }
 }
 pub fn App.apply_settings(mut a: App, s: Settings) {
     a.theme = if s.theme == "paper" { .Paper } else if s.theme == "night" { .Night } else { .Dusk }
@@ -23,6 +25,8 @@ pub fn App.apply_settings(mut a: App, s: Settings) {
     a.updates = s.updates
     a.go_on = s.go_on
     a.snap = s.snap
+    a.spell.on = s.spell
+    a.spell.own = s.words.clone()
     a.set_vim(s.vim)
     let h = harnesses()
     for i in 0..h.len() { if h[i].0 == s.agent { a.harness = i } }

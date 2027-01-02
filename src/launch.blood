@@ -2,7 +2,7 @@
 namespace emaki
 
 @derive(Copy, Eq) pub enum Cmd {
-    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, GoOn, NewTalk, Harness, Project, Model, Modelled, Vim, Preview, Focus, Sound, Sounds, Volume, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Tour, Snap, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
+    NewNote, OpenNote, Board, Picture, Tidy, SeeAll, Name, Scale, Ask, AskAt, StopAgent, Accept, KeepAnswer, GoOn, NewTalk, Harness, Project, Model, Modelled, Vim, Preview, Focus, Sound, Sounds, Volume, Louder, Softer, Dusk, Paper, Night, Bigger, Smaller, Keys, Keybinds, Update, Updates, Tour, Snap, Spell, Suggest, NextSlip, LastSlip, SaveAs, SaveTyped, SaveElsewhere, Task, Date, CopyAll, Save, Delete, Folder, FullScreen, Quit
     /// Save into the folder with this place in the list.
     SaveIn(u64)
     /// Something shown that cannot be done from a list.
@@ -69,6 +69,10 @@ priv fn commands() -> Vec<(Cmd, str, str, str)> {
         (.Night, "Theme: Night", "", "night dark"),
         (.Bigger, "Larger", "Ctrl +", "bigger"),
         (.Smaller, "Smaller", "Ctrl −", "smaller"),
+        (.Spell, "Correct spelling as you write", "", "spell spelling autocorrect"),
+        (.Suggest, "Suggest spellings for this word…", "Ctrl ;", "fix suggest"),
+        (.NextSlip, "Go to the next misspelt word", "", "nextmistake"),
+        (.LastSlip, "Go to the misspelt word before", "", "prevmistake"),
         (.Vim, "Vim keys on or off", "", "vim"),
         (.Keybinds, "Show keybinds…", "", "binds keybinds"),
         (.Tour, "Take the tour", "", "tour"),

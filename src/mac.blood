@@ -116,6 +116,18 @@ pub extern service Mac {
     @objc("boundingBoxForRange:error:") fn box_of(o: Obj, move r: MacRange, error: Option<Obj>) -> Option<Obj>
     @objc("boundingBox") fn bounds(o: Obj) -> MacRect
 
+    // Spelling
+    @objc_class("NSSpellChecker") fn spellers() -> Obj
+    @objc("sharedSpellChecker") fn speller(cls: Obj) -> Obj
+    @objc("language") fn language(s: Obj) -> Obj
+    @objc("availableLanguages") fn languages(s: Obj) -> Obj
+    @objc("checkSpellingOfString:startingAt:") fn misspelt(s: Obj, text: Obj, at: i64) -> MacRange
+    @objc("checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:") fn misspelt_in(s: Obj, text: Obj, at: i64, language: Obj, wrap: u8, tag: i64, count: Option<Obj>) -> MacRange
+    @objc("guessesForWordRange:inString:language:inSpellDocumentWithTag:") fn guesses(s: Obj, move r: MacRange, text: Obj, language: Obj, tag: i64) -> Option<Obj>
+    @objc("correctionForWordRange:inString:language:inSpellDocumentWithTag:") fn correction(s: Obj, move r: MacRange, text: Obj, language: Obj, tag: i64) -> Option<Obj>
+    @objc_class("NSLinguisticTagger") fn tagger() -> Obj
+    @objc("dominantLanguageForString:") fn language_of(cls: Obj, text: Obj) -> Option<Obj>
+
     // The clipboard, dialogs, and opening things
     @objc_class("NSPasteboard") fn pasteboard() -> Obj
     @objc("generalPasteboard") fn general(cls: Obj) -> Obj
@@ -610,6 +622,42 @@ pub layer OnMac(): Native needs { Mac, std.sys.Process, std.sys.Fs, std.sys.Env 
         give(s, mut out)
     }
 
+    fn spell_language(near: [u8], mut out: [u8]) -> u64 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        let s = Mac.speller(Mac.spellers())
+        let own = words_of(Mac.language(s))
+        // A few words do not tell yet; until then it is the person's own.
+        if near.len() < 40 { return give(own, mut out) }
+        let .Some(l) = Mac.language_of(Mac.tagger(), ns(std_text(near))) else { return give(own, mut out) }
+        let found = words_of(l)
+        if own == found || own.starts_with("${found}_") { return give(own, mut out) }
+        let all = Mac.languages(s)
+        for i in 0..Mac.count(all) { if words_of(Mac.at(all, i)) == found { return give(found, mut out) } }
+        give(own, mut out)
+    }
+    fn spell(word: [u8], language: [u8], mut out: [u8], mut how: u32) -> u64 {
+        let pool = Mac.pool()
+        defer Mac.pool_end(pool)
+        how = 0
+        if word.len() == 0 || language.len() == 0 { return 0 }
+        let (s, w, lang) = (Mac.speller(Mac.spellers()), ns(std_text(word)), std_text(language))
+        if Mac.misspelt_in(s, w, 0, ns(lang), 0, 0, .None).n == 0 { return 0 }
+        // `colour` is right in one English and not in another.
+        let family = lang.split("_")[0].clone()
+        let all = Mac.languages(s)
+        for i in 0..Mac.count(all) {
+            let l = Mac.at(all, i)
+            let name = words_of(l)
+            if name != lang && (name == family || name.starts_with("${family}_")) && Mac.misspelt_in(s, w, 0, l, 0, 0, .None).n == 0 { return 0 }
+        }
+        how = if Mac.misspelt(s, w, 0).n == 0 { 2 } else { 1 }
+        let long: i64 = 0
+        for c in std_text(word).chars() { long += if c > 0xffff { 2 } else { 1 } }
+        let all_of = if Mac.correction(s, move MacRange { at: 0, n: long }, w, ns(lang), 0) is .Some(b) { words_of(b) } else { "" }
+        if Mac.guesses(s, move MacRange { at: 0, n: long }, w, ns(lang), 0) is .Some(more) { for i in 0..min(Mac.count(more), 8) { all_of = "$all_of\n${words_of(Mac.at(more, i))}" } }
+        give(all_of, mut out)
+    }
     fn clip_picture(to: [u8], mut files: [u8]) -> u64 {
         let pool = Mac.pool()
         defer Mac.pool_end(pool)

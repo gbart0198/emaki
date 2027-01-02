@@ -66,7 +66,7 @@ priv fn heard(a: App, move e: ui.InputEvent) -> ui.Reply<Msg> {
             if right && !a.desk.shown { .Pass } else { .Send(.Down { x: e.x, y: e.y, clicks, button: if button is .Left && !right { 0 } else { 1 }, shift: m.shift }) }
         }
         .Leave => if a.hover > 0 || a.tour.hover > 0 { .Send(.Move { x: -1.0, y: -1.0 }) } else { .Pass }
-        .Move => if a.open || a.is_dragging() || a.hovered(e.x, e.y) != a.hover || a.tour_over(e.x, e.y).0 != a.tour.hover { .Send(.Move { x: e.x, y: e.y, free: ctrl }) } else { .Pass }
+        .Move => if a.open || a.sug.on || a.is_dragging() || a.hovered(e.x, e.y) != a.hover || a.tour_over(e.x, e.y).0 != a.tour.hover { .Send(.Move { x: e.x, y: e.y, free: ctrl }) } else { .Pass }
         .Up { .. } | .Cancel => .Send(.Lift)
         .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, dy, y: e.y, dx, ctrl, shift: m.shift })
         // A Mac does not say when a letter was let go that was pressed with the command key; that key itself has to do.
@@ -144,6 +144,7 @@ pub fn draw(_w: ui.app.Main, a: App, mut v: ui.View<Msg>) {
         draw_nudge(mut v, a, c)
         draw_offer(mut v, a, c)
         if !a.still { draw_tip(mut v, a, c) }
+        draw_suggest(mut v, a, c)
         if open > 0.004 && !a.vol.on { draw_launch(mut v, a, c, open) }
         draw_volume(mut v, a, c)
         draw_tour(mut v, a, c)
@@ -260,12 +261,51 @@ priv fn draw_text(mut v: ui.View<Msg>, a: App, g: Sheet, c: Inks, caret: Caret) 
             }
         }
     }
+    draw_spelling(mut v, a, g, c, first)
     if held.len() > 0 {
         let hx = text_x + caret.x
         // Within a line they lie over what follows for that moment.
         if e.cur.col < e.lines[e.cur.line].len() { block(mut v, hx, top + caret.y + 1.0, held_w, caret.row - 2.0, if a.desk.shown { c.panel } else { c.bg }, 0.0) }
         ink(mut v, held, hx, top + caret.y + (caret.row - held_size * 1.3) / 2.0, held_size, MONO, c.text)
     }
+}
+
+/// The lines under words: red under those nobody knows; under one that is corrected it turns green and fades.
+priv fn draw_spelling(mut v: ui.View<Msg>, a: App, g: Sheet, c: Inks, first: u64) {
+    if !a.spells() { return }
+    let e = a.ed
+    let (red, green) = (pen(c, 1), pen(c, 3))
+    let (lit_from, lit_to) = lit_lines(e)
+    // In a place of its own, over the text.
+    v.stack("spelling", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for l in first..e.boxes.len() {
+            let b = e.boxes[l]
+            if g.top + b.y * g.zoom > g.low { break }
+            let s = e.lines[l]
+            let dim: f32 = if g.dim && (l < lit_from || l > lit_to) { 0.32 } else { 1.0 }
+            for w in a.misspelt(l) { underline(mut v, a, g, l, w.0, w.1, 1.0, red.with_alpha(0.8 * dim)) }
+            for f in a.spell.fixes {
+                let word = f.word()
+                if f.line != l || f.at == 0 || f.from + word.len() > s.len() || !s.is_char_boundary(f.from) { continue }
+                if !s[f.from..s.len()].starts_with(word) { continue }
+                let (part, turn, al) = f.look(a.spell.now)
+                underline(mut v, a, g, l, f.from, f.from + word.len(), part, ui.Color.mix_srgb(red, green, turn).with_alpha(al * (0.8 + 0.2 * turn) * dim))
+            }
+        }
+        v.spacer("s", .Fill, .Fill)
+    }
+}
+
+/// A scribbled line under bytes `from..to` of line `l`, as far as `part` of it.
+priv fn underline(mut v: ui.View<Msg>, a: App, g: Sheet, l: u64, from: u64, to: u64, part: f32, col: ui.Color) {
+    let s = a.ed.lines[l]
+    let b = a.ed.boxes[l]
+    let (size, high) = size_of(b.kind)
+    let (big, cell) = (size * g.zoom, size * a.advance * g.zoom)
+    let r = row_at(b.rows, from)
+    let (x, end) = (cell_at(s, b.rows[r], from), cell_at(s, b.rows[r], min(to, b.rows[r].to)))
+    let y = g.top + (b.y + r.to_f32() * high + (high - size * 1.3) / 2.0 + size * 1.25) * g.zoom
+    v.tris(ink_mesh(scribble((end - x).to_f32() * cell, big, part, from + l), g.x + x.to_f32() * cell, y, 1.0, hi(big * 0.085, 1.0), col, true).view_of())
 }
 
 /// Lines leave softly at both ends.

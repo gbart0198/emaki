@@ -608,7 +608,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
                         let line = harness_line(a.harness, program_of(h.1), a.model(), files, here, question_file, a.agent.project, calls, talk)
                         heard = []
                         aside = []
-                        if Native.agent_start(line, if a.agent.project.len() > 0 { a.agent.project.clone() } else { files }, question) != 0 {
+                        if Native.agent_start(line, place, question) != 0 {
                             a.agent.on = true
                             a.agent.who = h.0.clone()
                             a.agent.time = 0
@@ -875,6 +875,16 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
             }
         }
         if !still && read_pictures(mut a) { r.invalidate(ui.app.MAIN) }
+        // Words nobody has looked up yet, a few at a time so that writing never waits for them.
+        a.find_unknown()
+        if a.spell.asks.len() > 0 {
+            a.take_language(spell_language(a.ed.text()))
+            let until = std.sys.Clock.now() + 6000000
+            while a.spell.asks.len() > 0 && std.sys.Clock.now() < until { let w = a.spell.asks.pop() ?? ""; let v = look_up(w, a.spell.language); a.spell.known.insert(w, v) }
+            r.invalidate(ui.app.MAIN)
+            r.wake_now()
+        }
+        if a.spell_step(std.sys.Clock.now() / 1000000) { r.invalidate(ui.app.MAIN) }
         // The page follows the text.
         let g = a.place()
         let want = (a.ed.rev, a.visit, (g.page_text_w * 8.0).to_u64() * 100 + (a.zoom * 10.0).to_u64())
@@ -901,6 +911,19 @@ pub fn run(args: Vec<str>) -> u8 needs { Native, ui.WindowHost, std.sys.Env, std
         let _ = (try std.sys.Fs.write_atomic(fresh_path(rescue), a.whole_text())).ok()
     }
     0
+}
+
+/// The language of a text, from its beginning.
+priv fn spell_language(text: str) -> str needs { Native } {
+    let b: Vec<u8> = Vec.zeroed_u8(64)
+    let n = Native.spell_language(text[0..text.floor_char_boundary(min(text.len(), 2000))], mut b)
+    std_text(b[0..n])
+}
+priv fn look_up(word: str, language: str) -> Verdict needs { Native } {
+    let b: Vec<u8> = Vec.zeroed_u8(1024)
+    let how = 0u32
+    let n = Native.spell(word, language, mut b, mut how)
+    verdict_of(word, how, std_text(b[0..n]))
 }
 
 /// What was fetched goes, with its folder.
@@ -982,6 +1005,7 @@ priv fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if a.unsaved() { sh.every("save-${a.ed.rev}", std.time.millis(900), .Autosave) }
     if a.desk.fresh.len() > 0 { sh.every("reveal-${a.desk.fresh.len()}", std.time.millis(150), .Reveal) }
     if a.tour_moves() { sh.every("tour", std.time.millis(16), .Watch) }
+    if a.spell_moves() { sh.every("spelling", std.time.millis(16), .Watch) }
     if a.listing { sh.every("models", std.time.millis(150), .Watch) }
     if a.agent.on { sh.every("agent", std.time.millis(500), .Pulse) }
     if a.reader.on { sh.every("words", std.time.millis(120), .Watch) }

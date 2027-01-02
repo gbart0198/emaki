@@ -1,0 +1,12 @@
+01-dusk|700|<size 1060 720><c-k>spell<cr># A slow morning<cr><cr>It is probly the webp, and the blorptang waits by the kettle.<cr><cr>The gardner came in <esc>
+02-list|500|kk0]sz=
+03-taken|120|<cr>
+04-green|420|
+05-more|500|]sz=
+06-moved|300|jj
+07-unknown|500|<esc>]sz=
+08-kept|700|a
+09-paper|600|:paper<cr>Go<cr><cr><cr><cr><cr><cr><cr><cr><cr><cr>the cat is probly in webp <esc>z=
+10-night|600|<esc>:night<cr>z=
+11-board|1500|<esc>:dusk<cr><c- >
+12-block|700|l<cr><esc>G$z=

@@ -37,12 +37,15 @@ Package {
             "NSWorkspace", "sharedWorkspace", "openURL:", "NSApplication", "sharedApplication", "activateIgnoringOtherApps:",
             "windows", "contentView", "subviews", "isKindOfClass:", "bounds", "registerForDraggedTypes:", "draggingLocation",
             "draggingPasteboard", "magnification", "locationInWindow", "NSFont", "systemFontOfSize:weight:", "objectForKey:",
-            "NSBezierPath", "bezierPathWithCGPath:", "elementCount", "elementAtIndex:associatedPoints:"
+            "NSBezierPath", "bezierPathWithCGPath:", "elementCount", "elementAtIndex:associatedPoints:",
+            "NSSpellChecker", "sharedSpellChecker", "language", "availableLanguages", "checkSpellingOfString:startingAt:",
+            "checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:",
+            "correctionForWordRange:inString:language:inSpellDocumentWithTag:", "guessesForWordRange:inString:language:inSpellDocumentWithTag:", "NSLinguisticTagger", "dominantLanguageForString:"
         ]
         // The Mac needs no C: src/mac.blood calls these itself.
         macos: Link { frameworks: ["AppKit", "AVFAudio", "CoreGraphics", "CoreText", "Foundation", "ImageIO", "UniformTypeIdentifiers", "Vision"] }
         windows: Link {
-            c_sources: ["native/emaki_win.c", "native/emaki_words.c"]
+            c_sources: ["native/emaki_win.c", "native/emaki_words.c", "native/emaki_spell.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE"]
             libs: ["ole32", "shell32", "user32", "uuid", "comctl32", "comdlg32", "gdi32", "runtimeobject"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]

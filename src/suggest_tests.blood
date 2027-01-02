@@ -1,0 +1,161 @@
+namespace emaki
+
+/// Writing with a word in it that has guesses but no sure correction.
+/// All of its words have been looked up, the last one too.
+fn with_wich(vim: bool) -> App {
+    let a = speller(vim)
+    play_keys(mut a, "one wich two")
+    settle_spelling(mut a, 1000)
+    a.spell.known.insert("two", Verdict {})
+    a
+}
+fn colon(mut a: App) { tap_key(mut a, ';', true, false) }
+
+test "a word is chosen from the list with its number" {
+    let a = with_wich(true)
+    assert a.misspelt(0) == [(4u64, 8u64)]
+    play_keys(mut a, "<esc>z=")
+    assert a.sug.on && a.sug.word == "wich" && a.sug.rows == ["with", "wish", "which"]
+    play_keys(mut a, "3")
+    assert !a.sug.on && a.ed.text() == "one which two"
+    // Its line begins red, turns green and goes.
+    let _ = a.spell_step(9000)
+    assert a.spell_moves() && a.spell.fixes[0].look(9000) == (1.0, 0.0, 1.0)
+    assert a.spell.fixes[0].look(9000 + SPELL_TURN).1 == 1.0
+    settle_spelling(mut a, 10000)
+    assert !a.spell_moves()
+    // Taken back, the word stays as it was, and can be asked about again.
+    play_keys(mut a, "u")
+    assert a.ed.text() == "one wich two" && a.misspelt(0).len() == 0
+    play_keys(mut a, "0wz=")
+    assert a.sug.on
+}
+
+test "the list while writing: the cursor stays where it was" {
+    for vim in [true, false] {
+        let a = with_wich(vim)
+        colon(mut a)
+        assert a.sug.on
+        play_keys(mut a, "<down><down><up><up><up><up><cr>")
+        assert !a.sug.on && a.ed.text() == "one which two" && a.ed.cur.col == 13 && a.ed.typing()
+        play_keys(mut a, "!")
+        assert a.ed.text() == "one which two!"
+    }
+}
+
+test "other keys close the list and go on" {
+    let a = with_wich(false)
+    colon(mut a)
+    play_keys(mut a, " x")
+    assert !a.sug.on && a.ed.text() == "one wich two x"
+    colon(mut a)
+    colon(mut a)
+    assert !a.sug.on
+    colon(mut a)
+    play_keys(mut a, "<esc>")
+    assert !a.sug.on && a.ed.text() == "one wich two x"
+    // In normal mode they only close it.
+    let b = with_wich(true)
+    play_keys(mut b, "<esc>z=x")
+    assert !b.sug.on && b.ed.text() == "one wich two"
+    play_keys(mut b, "z=<c-k>")
+    assert !b.sug.on && b.open
+}
+
+test "a word that is kept is kept for good, until that is taken back" {
+    let a = with_wich(true)
+    play_keys(mut a, "<esc>z=a")
+    assert a.misspelt(0).len() == 0 && a.settings().words == ["wich"]
+    let b = App.new()
+    b.apply_settings(a.settings())
+    assert b.is_own("wich") && b.is_own("Wich") && !b.is_own("teh")
+    play_keys(mut a, "0wz=a")
+    assert a.settings().words.len() == 0 && a.misspelt(0).len() == 1
+}
+
+test "the word at the cursor is looked up first, then the list opens" {
+    let a = speller(false)
+    play_keys(mut a, "wich")
+    colon(mut a)
+    assert !a.sug.on
+    look_up_all(mut a, 1000)
+    assert a.sug.on && a.sug.word == "wich"
+    // One that is right gives way to a mistake before it.
+    let b = with_wich(false)
+    colon(mut b)
+    assert b.sug.on && b.sug.word == "wich"
+    let c = speller(false)
+    play_keys(mut c, "fine")
+    colon(mut c)
+    look_up_all(mut c, 1000)
+    assert !c.sug.on && c.toast.starts_with("Nothing")
+}
+
+test "from mistake to mistake" {
+    let a = speller(true)
+    a.show("x.md", "wich one\nfine\nand svg, wich", .None)
+    settle_spelling(mut a, 1000)
+    let seen: Vec<Pos> = []
+    for _ in 0..3 { play_keys(mut a, "]s"); seen.push(a.ed.cur) }
+    assert seen == [Pos { line: 2, col: 4 }, Pos { line: 2, col: 9 }, Pos { line: 0, col: 0 }]
+    play_keys(mut a, "[s")
+    assert a.ed.cur == Pos { line: 2, col: 9 }
+    play_keys(mut a, "[s")
+    assert a.ed.cur == Pos { line: 2, col: 4 }
+}
+
+test "the list has keys of one's own, also without Vim's" {
+    let a = with_wich(true)
+    a.keys = read_keys("nmap <leader>z :suggest<CR>\nnmap z= <Nop>\nimap <C-l> <Cmd>suggest<CR>\nimap <C-c> <Esc>\nimap jj <Esc>")
+    assert a.keys.wrong.len() == 0
+    tap_key(mut a, 'l', true, false)
+    assert a.sug.on
+    // A map for writing does not hold back what is meant for the list.
+    play_keys(mut a, "j<esc><esc>z=")
+    assert !a.sug.on && a.ed.mode is .Normal
+    play_keys(mut a, "\\z")
+    assert a.sug.on
+    play_keys(mut a, "<esc>")
+    a.run(.Vim)
+    tap_key(mut a, 'l', true, false)
+    assert a.sug.on
+    play_keys(mut a, "<esc>")
+    let mine = a.keys.binds(.Some('p')).filter { b => b.own }
+    assert mine.len() == 1 && mine[0].keys == "Ctrl L" && mine[0].cmd == .Suggest
+}
+
+test "the list stays in the window, and the pointer finds its rows" {
+    for size in [(1060.0f32, 720.0f32), (380.0f32, 320.0f32)] {
+        for lines in [0u64, 9] {
+            let a = with_wich(true)
+            a.update(.Size { w: size.0, h: size.1, focused: true })
+            play_keys(mut a, "<esc>")
+            for _ in 0..lines { play_keys(mut a, "O<esc>") }
+            play_keys(mut a, "G0wz=")
+            let (r, _) = a.suggest_place()
+            assert r.x >= 8.0 && r.y >= 8.0 && r.x + r.w <= size.0 && r.y + r.h <= size.1
+            a.update(.Move { x: r.x + 60.0, y: r.y + 6.0 + 34.0 * 2.5 })
+            assert a.sug.sel == 2
+            a.update(.Down { x: r.x + 60.0, y: r.y + 6.0 + 34.0 * 2.5, clicks: 1 })
+            assert a.ed.text().ends_with("one which two")
+        }
+    }
+    let a = with_wich(true)
+    play_keys(mut a, "<esc>z=")
+    a.update(.Down { x: 2.0, y: 2.0, clicks: 1 })
+    assert !a.sug.on && a.ed.text() == "one wich two"
+}
+
+test "guesses take the capital of the word, and show what changes" {
+    assert verdict_of("Wich", 1, "with\nwith\nWhich").others == ["With", "Which"]
+    assert changed_part("wich", "which") == (1, 2)
+    assert changed_part("wich", "with") == (2, 3)
+    assert changed_part("naïv", "naïve") == (5, 6)
+    assert changed_part("runn", "run") == (3, 3)
+}
+
+test "without spelling there is no list" {
+    let a = App.new()
+    play_keys(mut a, "wich <esc>z=")
+    assert !a.sug.on && a.toast.contains(":spell")
+}

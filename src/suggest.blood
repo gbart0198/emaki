@@ -1,0 +1,201 @@
+/// What a word could be instead: a small list under it, to choose from with a number, and to say that the word is fine as it is.
+namespace emaki
+
+pub struct Suggest {
+    pub on: bool = false
+    /// Nobody has looked up the word at the cursor yet; the list opens when that is done.
+    pub waits: bool = false
+    /// The word, and where it stands. It stays here while the list fades.
+    pub line: u64 = 0, pub from: u64 = 0, pub word: str = ""
+    pub rows: Vec<str> = []
+    /// Whether it is kept for good already.
+    pub mine: bool = false
+    /// The row under the bar; after the last word comes the one that keeps it as it is.
+    pub sel: u64 = 0
+    /// Goes up with every opening, so that the bar does not glide from the last one.
+    pub times: u64 = 0
+}
+
+priv const SUG_ROW: f32 = 34.0
+priv const SUG_TEXT: f32 = 46.0
+priv const SUG_SIZE: f32 = 14.5
+
+/// Opens the list for the word at the cursor, or else for the nearest underlined one on the line, those before it first.
+pub fn App.open_suggest(mut a: App) {
+    a.sug.on = false
+    a.sug.waits = false
+    a.search = .None
+    if a.desk.shown && !a.desk.writing { a.say("Open a block first, then ask about a word in it"); return }
+    if !a.spell.on { a.say(if a.vim { "Spelling is off. :spell turns it on" } else { said_here("Spelling is off. Ctrl K, then spell, turns it on") }); return }
+    if !a.spells() { a.say("Spelling does not count here"); return }
+    a.ed.lay()
+    let (l, col) = (a.ed.cur.line, a.ed.cur.col)
+    let s = a.ed.lines[l].clone()
+    let near: Option<(u64, u64)> = .None
+    for w in spelled_words(s, a.ed.boxes[l].kind) {
+        let word = s[w.0..w.1].clone()
+        let here = col >= w.0 && col <= w.1
+        let good = true
+        if a.spell.known.get_view(word) is .Some(v) { good = v.good } else if here { a.sug.waits = true; a.spell.read = .None; return }
+        if good { continue }
+        // The word one is at counts even if it is a name or was kept.
+        if here { near = .Some(w); break }
+        if a.is_kept(word) || is_name(s, w.0) || width(word) < 3 { continue }
+        if w.1 <= col || near is .None { near = .Some(w) }
+    }
+    let .Some(w) = near else { a.say("Nothing to correct on this line"); return }
+    let word = s[w.0..w.1].clone()
+    let rows: Vec<str> = []
+    if a.spell.known.get_view(word) is .Some(v) { rows = v.others.clone() }
+    // A correction on its way would take the word from under the list.
+    a.spell.fixes.retain { f => f.swapped || f.line != l || f.from != w.0 }
+    let mine = a.is_own(word)
+    a.sug = Suggest { on: true, line: l, from: w.0, word, rows, mine, times: a.sug.times + 1 }
+}
+
+/// A key while the list is open; false when it is for somebody else.
+pub fn App.suggest_key(mut a: App, k: Key, shift: bool) -> bool {
+    let n = a.sug.rows.len() + 1
+    let c = k.ch
+    if c == K_DOWN || c == K_TAB && !shift || c == 'j' || (k.ctrl && c == 'n') { a.sug.sel = (a.sug.sel + 1) % n; return true }
+    if c == K_UP || c == K_TAB || c == 'k' && !k.ctrl || (k.ctrl && c == 'p' && !shift) { a.sug.sel = (a.sug.sel + n - 1) % n; return true }
+    if c == K_ENTER && !k.ctrl { let i = a.sug.sel; a.take_suggestion(i); return true }
+    if !k.ctrl && c >= '1' && c <= '9' { let i = (c - '1').to_u64(); if i < a.sug.rows.len() { a.take_suggestion(i) }; return true }
+    if !k.ctrl && c == 'a' { a.take_suggestion(n - 1); return true }
+    a.sug.on = false
+    if c == K_ESC || c == 'q' || c == ';' { return true }
+    // Everything else goes on where it would have gone, as long as it cannot do harm there.
+    if k.ctrl { return !(c == 'k' || c == 'v' || c == 'z' || shortcut(k, shift) is .Some(_)) }
+    !a.ed.typing()
+}
+
+/// Puts a word of the list in the place of the one in the text, or keeps that one for good.
+pub fn App.take_suggestion(mut a: App, i: u64) {
+    a.sug.on = false
+    let word = a.sug.word.clone()
+    if i >= a.sug.rows.len() {
+        if a.sug.mine {
+            let small = in_small(word)
+            a.spell.own.retain { w => w != word && w != small }
+            a.spell.kept.retain { w => w != word }
+            a.say("\"$word\" counts as a mistake again")
+        } else { a.spell.own.push(word.clone()); a.say("\"$word\" is a word from now on") }
+        a.out.push(.Settings)
+        return
+    }
+    let now = a.sug.rows[i].clone()
+    a.swap_by_hand(a.sug.line, a.sug.from, word, now)
+}
+
+/// To the next underlined word, or the one before, all the way round.
+pub fn App.go_to_slip(mut a: App, forward: bool) {
+    if !a.spells() { a.open_suggest(); return }
+    a.ed.lay()
+    let n = a.ed.lines.len()
+    let (l, col) = (a.ed.cur.line, a.ed.cur.col)
+    for step in 0..n + 1 {
+        let at = if forward { (l + step) % n } else { (l + n * 2 - step) % n }
+        let to: Option<u64> = .None
+        for w in a.misspelt(at) {
+            if forward { if to is .None && (step > 0 || w.0 > col) { to = .Some(w.0) } }
+            else if step > 0 || w.0 < col { to = .Some(w.0) }
+        }
+        if to is .Some(c) { a.ed.cur = Pos { line: at, col: c }; a.ed.settle(); a.follow(.None); return }
+    }
+    a.say("No mistakes that Emaki knows of")
+}
+
+// Where it is
+
+/// The word in the window.
+priv fn App.suggest_word(a: App) -> ui.Rect {
+    let (left, top, z) = a.sheet()
+    let l = min(a.sug.line, less(a.ed.boxes.len(), 1))
+    let s = a.ed.lines[l]
+    let b = a.ed.boxes[l]
+    let from = s.floor_char_boundary(min(a.sug.from, s.len()))
+    let r = row_at(b.rows, from)
+    let (size, high) = size_of(b.kind)
+    let cell = size * a.advance * z
+    ui.Rect.new(left + cell_at(s, b.rows[r], from).to_f32() * cell, top + (b.y + r.to_f32() * high) * z, width(a.sug.word).to_f32() * cell, high * z)
+}
+/// The list, and whether it hangs under the word or stands above it. Its words begin where the word in the text does.
+pub fn App.suggest_place(a: App) -> (ui.Rect, bool) {
+    let word = a.suggest_word()
+    let wide = (width(a.sug.word).to_f32() + 16.0) * 7.0
+    for r in a.sug.rows { wide = hi(wide, width(r).to_f32() * SUG_SIZE * a.advance) }
+    let w = lo(hi(SUG_TEXT + wide + 22.0, 216.0), lo(380.0, a.w - 24.0))
+    let h = a.suggest_low() + SUG_ROW + 6.0
+    let under = word.y + word.h + 6.0 + h <= a.h - 12.0 || word.y < h + 18.0
+    let y = if under { lo(word.y + word.h + 6.0, a.h - h - 12.0) } else { word.y - h - 6.0 }
+    (ui.Rect.new(std.f32.round(hi(lo(word.x - SUG_TEXT, a.w - w - 12.0), 12.0)), std.f32.round(hi(y, 8.0)), w, h), under)
+}
+/// Where the last row begins, under the line.
+priv fn App.suggest_low(a: App) -> f32 { 6.0 + max(a.sug.rows.len(), 1).to_f32() * SUG_ROW + 9.0 }
+/// The row at a point of the window.
+pub fn App.suggest_at(a: App, x: f32, y: f32) -> Option<u64> {
+    let (r, _) = a.suggest_place()
+    if x < r.x || x > r.x + r.w || y < r.y + 6.0 || y > r.y + r.h { return .None }
+    if y >= r.y + a.suggest_low() { return .Some(a.sug.rows.len()) }
+    let i = ((y - r.y - 6.0) / SUG_ROW).to_u64()
+    if i < a.sug.rows.len() { .Some(i) } else { .None }
+}
+
+/// Which bytes of `now` are not in `was`: what lies between their common beginning and end.
+pub fn changed_part(was: str, now: str) -> (u64, u64) {
+    let (i, x, y) = (0u64, was.len(), now.len())
+    while i < x && i < y && char_at(was, i) == char_at(now, i) { i = next_at(now, i) }
+    while x > i && y > i && char_at(was, prev_at(was, x)) == char_at(now, prev_at(now, y)) { x = prev_at(was, x); y = prev_at(now, y) }
+    (i, y)
+}
+
+pub fn draw_suggest(mut v: ui.View<Msg>, a: App, c: Inks) {
+    let on = v.spring("suggest", if a.sug.on { 1.0 } else { 0.0 }, motion.MORPH)
+    if on < 0.004 || a.sug.word.len() == 0 { return }
+    let n = a.sug.rows.len()
+    let (r, under) = a.suggest_place()
+    let word = a.suggest_word()
+    let low = a.suggest_low()
+    let goal = if a.sug.sel < n { 6.0 + a.sug.sel.to_f32() * SUG_ROW } else { low }
+    let bar = v.spring("suggest-bar-${a.sug.times}", goal, motion.SNAP)
+    let shown = ui.clamp01(on * 1.7)
+    let light = c.bg.r > 0.5
+    // The word it is about.
+    if a.sug.on { at(mut v, "suggest-word", ui.Rect.new(word.x - 4.0, word.y + word.h * 0.1, word.w + 8.0, word.h * 0.84), ui.Style { bg: .Some(c.accent.with_alpha(0.14 * shown)), radius: 5.0 }) { mut v => v.spacer("s", .Fill, .Fill) } }
+    let look = ui.Style {
+        bg: .Some(ui.Color.mix_srgb(c.panel, if light { rgb(0xffffff) } else { c.text }, if light { 0.75 } else { 0.04 })), radius: 13.0, clip_children: true
+        border_w: 1.0, border: .Some(c.text.with_alpha(0.09)), shadow_blur: 36.0, shadow_dy: 13.0, shadow_alpha: if light { 0.16 } else { 0.42 }
+        // It grows out of the word.
+        opacity: shown, group_opacity: true, scale: 0.94 + 0.06 * on, anchor_x: ui.clamp01((word.x + word.w / 2.0 - r.x) / r.w), anchor_y: if under { 0.0 } else { 1.0 }
+    }
+    let slide = (1.0 - on) * (if under { -8.0 } else { 8.0 })
+    at(mut v, "suggest", ui.Rect.new(r.x, r.y + slide, r.w, r.h), look) { mut v =>
+        block(mut v, 6.0, bar, r.w - 12.0, SUG_ROW, c.accent.with_alpha(0.16), 8.0)
+        block(mut v, 0.0, low - 5.0, r.w, 1.0, c.text.with_alpha(0.07), 0.0)
+        if n == 0 { ink(mut v, "No suggestions", 16.0, 13.0, 13.5, ui.FACE_REGULAR, c.faint) }
+        for i in 0..n {
+            // One after the other, and away together.
+            let come = if a.sug.on { ui.clamp01(on * 1.9 - i.to_f32() * 0.12) } else { 1.0 }
+            let y = 6.0 + i.to_f32() * SUG_ROW + (1.0 - come) * 6.0
+            let _ = caps(mut v, "${i + 1}", 14.0, y + 6.0, c, come * (if i == a.sug.sel { 1.0 } else { 0.7 }), true)
+            // In the letters of the text, and what would change in colour.
+            let s = a.sug.rows[i]
+            let room = ((r.w - SUG_TEXT - 14.0) / (SUG_SIZE * a.advance)).to_u64()
+            let s = if width(s) > room { "${s[0..s.floor_char_boundary(less(room, 1))]}…" } else { s.clone() }
+            let (from, to) = changed_part(a.sug.word, s)
+            let x = SUG_TEXT
+            let plain = if i == a.sug.sel { c.text } else { ui.Color.mix_srgb(c.text, c.muted, 0.35) }
+            let new = if i == a.sug.sel { ui.Color.mix_srgb(c.accent, c.text, if light { 0.0 } else { 0.55 }) } else { c.accent }
+            for p in [(0u64, from, plain, MONO), (from, to, new, MONO_BOLD), (to, s.len(), plain, MONO)] {
+                if p.0 >= p.1 { continue }
+                ink(mut v, s[p.0..p.1], x, y + 7.5, SUG_SIZE, p.3, p.2.with_alpha(come))
+                x += width(s[p.0..p.1]).to_f32() * SUG_SIZE * a.advance
+            }
+        }
+        let come = if a.sug.on { ui.clamp01(on * 1.9 - n.to_f32() * 0.12) } else { 1.0 }
+        let chosen = a.sug.sel >= n
+        let _ = caps(mut v, "a", 14.0, low + 6.0, c, come * (if chosen { 1.0 } else { 0.7 }), true)
+        let words = if a.sug.mine { "No longer keep \"${a.sug.word}\"" } else { "Always keep \"${a.sug.word}\"" }
+        ink(mut v, fitted(mut v, words, ui.Font.sized(13.0, ui.FACE_REGULAR), r.w - SUG_TEXT - 14.0), SUG_TEXT, low + 8.0, 13.0, ui.FACE_REGULAR, (if chosen { c.text } else { c.muted }).with_alpha(come))
+    }
+}

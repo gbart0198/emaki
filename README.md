@@ -54,6 +54,14 @@ The commands start with those that are of use where you are. The others are foun
 `:sounds` chooses a typing sound and plays it as you walk the list, `:volume` opens a slider for how loud it is, `:mute` turns it
 off and on, `:theme` shows the themes, `:date` writes today's date, `:copy` copies the whole note. `:keybinds` shows every key.
 
+**Spelling.** `:spell` turns it on and off; it starts off. A slip of the fingers such as `teh` or `recieve` is corrected after the next space or Enter, or Esc with Vim keys: a red line is scribbled
+under it, turns green as the word changes, and fades. Undo brings your word back, and Emaki leaves it alone until you close it. Words nobody knows stay underlined in red and are never changed by themselves;
+code, links, file names and names with a capital are left out. The dictionary is that of Windows or the Mac, on your computer.
+
+`z=`, or Ctrl `;` also while writing, lists what the word at the cursor could be, or the nearest underlined one on its line. Choose with a number, or `j` `k` and Enter;
+`a` keeps the word for good, and asked again takes that back. `]s` and `[s` go from mistake to mistake. All of these are commands for your own keys:
+`:suggest`, `:nextmistake` and `:prevmistake`, as in `nmap <leader>z :suggest<CR>` or `imap <C-l> <Cmd>suggest<CR>`.
+
 **The board.** A note can have writing, pictures and drawings around it. Drop a picture anywhere, paste one, or choose one with `:picture`.
 Double-click to write.
 
@@ -128,7 +136,7 @@ text objects (`iw aw ip ap i" i( i[ i{ i* …`), `x X s S r ~ J D C Y p P u Ctrl
 `j` and `k` go by the rows you see. Copied text is shared with other programs. Not there: macros, marks, named registers, block selection, `:s`.
 
 **Without Vim:** `:vim` turns its keys off, and Ctrl K, `vim` on again. Then every letter writes, Shift and the arrows select, and Ctrl C, X, V, Z, Y, A and F do
-what they do elsewhere. The board keeps its keys.
+what they do elsewhere. The board keeps its keys. Of your own keys for writing, those count that put commands on a chord or an F key, such as `imap <C-l> <Cmd>suggest<CR>`.
 
 **Your own keys:** `:keys` opens `keys.vim`, a plain file with lines as in a vimrc. It is read again when you save it and leave insert mode.
 
@@ -176,6 +184,8 @@ git push origin v0.0.10         # a tag makes a release on GitHub; it says what 
 | `src/saveas.blood` | names and places for notes |
 | `src/tour.blood`, `src/tourview.blood` | the tour of the first start: its stops and what they wait for; drawing it |
 | `src/steps.blood` | which block `h j k l` lead to on the board |
+| `src/suggest.blood` | the list of spellings under a word |
+| `src/spell.blood`, `native/emaki_spell.c` | which words are looked up, what is corrected, and the line under them; the dictionaries of Windows |
 | `src/find.blood`, `native/emaki_words.c` | searching the board; reading the words in pictures |
 | `src/snap.blood` | falling in line with other blocks |
 | `src/reading.blood`, `src/agent.blood` | the board in words, and what ink means; the steps of an agent |

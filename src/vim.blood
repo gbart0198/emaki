@@ -23,7 +23,7 @@ pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line
 @derive(Copy, Eq) pub enum Mode { Normal, Insert, Visual, VisualLine }
 
 /// What the editor wants from the app after a key.
-@derive(Copy, Eq) pub enum Ask { None, Commands, Search, SearchBack, Center, Top, Bottom, SaveQuit }
+@derive(Copy, Eq) pub enum Ask { None, Commands, Search, SearchBack, Center, Top, Bottom, Suggest, NextSlip, LastSlip, SaveQuit }
 
 /// A stretch of text: up to but not including `b`; whole lines when `line`.
 @derive(Copy, Eq) pub struct Stretch { pub a: Pos, pub b: Pos, pub line: bool = false }
@@ -58,6 +58,8 @@ pub struct Editor {
     pub reg_line: bool = false
     /// Goes up when something was copied.
     pub yanks: u64 = 0
+    /// Goes up when something was taken back.
+    pub undone: u64 = 0
     priv undo: Vec<Snap> = []
     priv redo: Vec<Snap> = []
     priv marked: bool = false
@@ -157,7 +159,7 @@ priv fn Editor.swap_with(mut e: Editor, move s: Snap) -> Snap {
     was
 }
 pub fn Editor.undo_one(mut e: Editor) {
-    if (try e.undo.pop()).ok() is .Some(s) { let was = e.swap_with(s); e.redo.push(was) }
+    if (try e.undo.pop()).ok() is .Some(s) { let was = e.swap_with(s); e.redo.push(was); e.undone += 1 }
     e.settle()
 }
 pub fn Editor.redo_one(mut e: Editor) {
@@ -224,6 +226,22 @@ pub fn Editor.type_text(mut e: Editor, s: str) {
     e.mode = .Insert
     e.goal = .None
     e.cur = e.put_text(e.cur, s)
+    e.settle()
+}
+
+/// One word of a line makes way for another, as a step of its own for undo. The cursor stays where it is in the text.
+pub fn Editor.swap_word(mut e: Editor, line: u64, from: u64, was: str, now: str) {
+    e.marked = false
+    e.touch()
+    let s = e.lines[line].clone()
+    let end = from + was.len()
+    e.lines[line] = "${s[0..from]}$now${s[end..s.len()]}"
+    if e.cur.line == line && e.cur.col >= end { e.cur.col = e.cur.col - was.len() + now.len() }
+    // On its last letter, as after Esc, it stays on the last one.
+    else if e.cur.line == line && e.cur.col >= prev_at(s, end) { e.cur.col = prev_at(e.lines[line], from + now.len()) }
+    if e.anchor.line == line && e.anchor.col >= end { e.anchor.col = e.anchor.col - was.len() + now.len() }
+    e.marked = false
+    e.run = 0
     e.settle()
 }
 
@@ -869,6 +887,7 @@ priv fn Editor.command(mut e: Editor, k: Key) {
     if (c >= '1' && c <= '9') || (c == '0' && e.count > 0) { e.count = min(e.count * 10 + (c - '0').to_u64(), 9999); return }
     if c == 'g' || c == 'z' || c == 'f' || c == 't' || c == 'F' || c == 'T' || (c == 'r' && e.op == 0) || c == 'Z' { e.pend = c; return }
     if (c == 'i' || c == 'a') && (e.op != 0 || e.visual()) { e.pend = c; return }
+    if (c == ']' || c == '[') && e.op == 0 && !e.visual() { e.pend = c; return }
     if c == K_PGDN || c == K_PGUP { e.rows(e.half * 2, c == K_PGDN); e.clear_pending(); return }
 
     if e.op != 0 {
@@ -1008,7 +1027,9 @@ priv fn Editor.second(mut e: Editor, pend: u32, k: Key, n: u64, counted: bool) {
     }
     e.clear_pending()
     e.no_dot = true
-    if pend == 'z' { e.ask = if c == 't' { .Top } else if c == 'b' { .Bottom } else { .Center } }
+    if pend == 'z' { e.ask = if c == '=' { .Suggest } else if c == 't' { .Top } else if c == 'b' { .Bottom } else { .Center } }
+    if pend == ']' && c == 's' { e.ask = .NextSlip }
+    if pend == '[' && c == 's' { e.ask = .LastSlip }
     if pend == 'Z' && c == 'Z' { e.ask = .SaveQuit }
 }
 

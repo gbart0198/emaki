@@ -22,6 +22,11 @@ pub service Native {
     fn words_take(mut out: [u8], mut how: u32) -> u64
     /// Reads them right here, for the Mac, where Emaki starts itself once more to do that. Answers an exit status.
     fn words_now(path: str, to: str) -> u8
+    /// The language that words are looked up in, for writing such as `near`; nothing when there is no dictionary.
+    fn spell_language(near: [u8], mut out: [u8]) -> u64
+    /// Looks a word up. `how`: 0 it is right, 1 unknown, 2 unknown in this language but right in another one. Hands over what the
+    /// system would write instead, or nothing, and under it a line for each of its other guesses.
+    fn spell(word: [u8], language: [u8], mut out: [u8], mut how: u32) -> u64
     /// A picture on the clipboard is saved as a PNG at `to` (answers 1). Copied files answer with their names and 2 in the top byte.
     fn clip_picture(to: [u8], mut files: [u8]) -> u64
     fn pick_picture(mut out: [u8]) -> u64

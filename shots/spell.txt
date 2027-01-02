@@ -1,0 +1,12 @@
+01-marked|1400|<size 1060 720><c-k>spell<cr># A slow morning<cr><cr>The kettle takes its time and the blorptang waits. My favourite colour is green, and emaki is a word of its own.<cr><cr>
+02-drawn|230|I will recieve 
+03-turning|330|
+04-green|350|
+05-fading|600|
+06-gone|900|
+07-more|2200|it tommorow, becuase they dont know, and alot is definately missing from the langauge of `teh code`.<cr>
+08-undone|900|<esc>gg
+09-paper|1400|:paper<cr>Gothe wierd 
+10-paper|250|
+11-board|1600|<esc><c- >o
+12-board|420|somebody elses freind 

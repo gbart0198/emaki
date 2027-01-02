@@ -13,7 +13,7 @@ pub struct Keys {
     pub wait: u64 = 400
     /// What could not be read, with its line.
     pub wrong: Vec<str> = []
-    /// Vim's keys are switched off: only the maps for the board count.
+    /// Vim's keys are switched off: only the maps for the board count, and commands on a chord.
     pub plain: bool = false
 }
 
@@ -26,11 +26,19 @@ priv fn starts(all: Vec<Key>, with: Vec<Key>) -> bool {
     true
 }
 
+/// Whether a map for writing also counts without Vim's keys: a chord or an F key that runs commands and nothing else. Others, such
+/// as jj or Ctrl C for Esc, would take away what everybody expects there.
+priv fn KeyMap.is_plain(m: KeyMap) -> bool {
+    if m.mode != 'i' || m.keys.len() != 1 || m.steps.len() == 0 || !(m.keys[0].ctrl || m.keys[0].ch == f_key(11) || (m.keys[0].ch > 0xF710 && m.keys[0].ch <= 0xF71C)) { return false }
+    for s in m.steps { if s is .Press(_) { return false } }
+    true
+}
+
 /// The longest map at the start of `pressed`, and whether a longer one could still come.
 pub fn Keys.find(k: Keys, mode: u8, pressed: Vec<Key>) -> Match {
     let out = Match {}
     for m in k.maps {
-        if m.mode != mode { continue }
+        if m.mode != mode && !(mode == 'p' && m.is_plain()) { continue }
         if m.keys.len() > pressed.len() { if starts(m.keys, pressed) { out.more = true } }
         else if m.keys.len() > out.used && starts(pressed, m.keys) { out.used = m.keys.len(); out.steps = m.steps.clone() }
     }
@@ -198,6 +206,8 @@ imap jj <Esc>
 \" nmap <leader>e :preview<CR>
 \" nmap <leader>f :focus<CR>
 \" bmap q :marker<CR>
+\" nmap <leader>z :suggest<CR>
+\" imap <C-l> <Cmd>suggest<CR>
 \" nmap H ^
 \" nmap L $$
 \" bmap <leader>a :all<CR>
@@ -269,7 +279,7 @@ priv fn built_in() -> Vec<Bind> {
         ('b', "1", "Pointer", .UseTool(0)), ('b', "2", "Writing", .UseTool(1)), ('b', "3", "Marker", .UseTool(2)), ('b', "4", "Highlighter", .UseTool(3)), ('b', "5", "Eraser", .UseTool(4)), ('b', "6", "Arrow", .UseTool(5)), ('b', "7", "Hand: drag to move around", .UseTool(6)),
         ('n', "i, a", "Write before, after the cursor", .Nothing), ('n', "o, O", "Write on a new line below, above", .Nothing), ('n', "h j k l", "Left, down, up, right", .Nothing), ('n', "w, b, e", "By words", .Nothing), ('n', "0, $$", "Start, end of the line", .Nothing), ('n', "gg, G", "Start, end of the note", .Nothing),
         ('n', "d, c, y", "Delete, change, copy: then where to", .Nothing), ('n', "dd, cc, yy", "The same for the whole line", .Nothing), ('n', "p, P", "Put it after, before", .Nothing), ('n', "u, Ctrl R", "Undo, redo", .Nothing), ('n', "v, V", "Select letters, lines", .Nothing), ('n', "/, n, N", "Search, next, last", .Nothing), ('n', ".", "Do it again", .Nothing), ('n', ":", "Commands", .Nothing),
-        ('n', "x, r, ~", "Delete, replace a letter, its case", .Nothing), ('n', "f, t", "To a letter on the line", .Nothing), ('n', "{, }", "By paragraphs", .Nothing), ('n', "Ctrl D, Ctrl U", "Half a page down, up", .Nothing), ('n', ">>, <<", "Indent more, less", .Nothing), ('n', "J", "Join lines", .Nothing), ('n', "zz, zt, zb", "Line to the middle, top, bottom", .Nothing),
+        ('n', "x, r, ~", "Delete, replace a letter, its case", .Nothing), ('n', "f, t", "To a letter on the line", .Nothing), ('n', "{, }", "By paragraphs", .Nothing), ('n', "Ctrl D, Ctrl U", "Half a page down, up", .Nothing), ('n', ">>, <<", "Indent more, less", .Nothing), ('n', "J", "Join lines", .Nothing), ('n', "z=", "Suggest spellings for this word", .Suggest), ('n', "]s, [s", "Next misspelt word, the one before", .Nothing), ('n', "zz, zt, zb", "Line to the middle, top, bottom", .Nothing),
         ('i', "Esc", "Stop writing", .Nothing), ('i', "Tab", "Indent, or a deeper list", .Nothing), ('i', "Ctrl W", "Delete the last word", .Nothing), ('i', "Ctrl U", "Delete to the start of the line", .Nothing), ('i', "Ctrl V", "Paste", .Nothing),
         ('v', "d, c, y", "Delete, change, copy", .Nothing), ('v', ">, <", "Indent more, less", .Nothing), ('v', "~, u, U", "Swap, lower, upper case", .Nothing), ('v', "iw, ip, i\"", "The word, paragraph, quote", .Nothing), ('v', "Esc", "Stop selecting", .Nothing),
         ('p', "Shift ← →", "Select; with Ctrl by words", .Nothing), ('p', "Ctrl A", "Select all", .Nothing), ('p', "Ctrl C, Ctrl X, Ctrl V", "Copy, cut, paste", .Nothing), ('p', "Ctrl Z, Ctrl Y", "Undo, redo", .Nothing), ('p', "Ctrl F", "Find; Enter goes to the next one", .Nothing),
@@ -283,8 +293,9 @@ priv fn built_in() -> Vec<Bind> {
 pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
     let out: Vec<Bind> = []
     for m in k.maps {
-        if k.plain && m.mode != 'b' { continue }
-        if mode is .Some(q) { if m.mode != q { continue } }
+        if k.plain && m.mode != 'b' && !m.is_plain() { continue }
+        let in_mode: u8 = if k.plain && m.mode != 'b' { 'p' } else { m.mode }
+        if mode is .Some(q) { if in_mode != q { continue } }
         // Keys in a row are told as keys, commands by what they do.
         let parts: Vec<str> = []
         let row: Vec<Key> = []
@@ -301,7 +312,7 @@ pub fn Keys.binds(k: Keys, mode: Option<u8>) -> Vec<Bind> {
             what = "Same as ${parts[0]}"
             for b in built_in() { if b.mode == m.mode && b.keys == parts[0] { what = b.what.clone(); cmd = b.cmd } }
         }
-        out.push(Bind { mode: m.mode, keys: keys_name(m.keys), what, cmd, own: true })
+        out.push(Bind { mode: in_mode, keys: keys_name(m.keys), what, cmd, own: true })
     }
     let mine = out.len()
     for b in built_in() {
